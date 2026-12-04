@@ -203,7 +203,9 @@ if (images.length) {
 lines.push("## Freshness on the genuine cards", "");
 lines.push("If each genuine card had been posted at the time of the run (the question \"when did you see the post\" answered with \"now\"):", "");
 for (const r of rows.filter((x) => x.part === "fields" && x.group === "genuine")) lines.push(`- ${r.name}: ${r.freshness ?? "-"}`);
-lines.push("", "## Deviations from the plan", "", "None.", "");
+// Deviations and the reading of the numbers are written by hand in notes.md and kept across runs.
+const notes = await fs.readFile(path.join(import.meta.dirname, "notes.md"), "utf8").catch(() => "## Deviations from the plan\n\nNone.\n");
+lines.push("", notes.trim(), "");
 
 await fs.writeFile(path.join(outDir, "rows.json"), JSON.stringify(rows, null, 1));
 await fs.writeFile(path.join(ROOT, "docs", "quality.md"), lines.join("\n"));
