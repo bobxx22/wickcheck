@@ -73,12 +73,15 @@ Prices, percents, times and formulas always use `tabular-nums`.
   - Below the fold: "How it works" in three flat columns, then the honest limit in an inset.
 - **Result: one big verdict, the evidence under it.**
   - Two columns from 1024 px (`360px | 1fr`), one column on phones with the verdict first.
-  - Left: the image preview (kept in the browser only) or the sample card; the coin picker when a
-    ticker is shared; every field the card prints, editable as text, exactly as printed. Edits
-    re-run the check after a short pause, without reading the image again.
-  - Right, in order:
+  - Left: the image preview (a smaller copy goes once to the reading service and is not kept) or
+    the sample card; the coin picker when a ticker is shared; every field the card prints, editable
+    as text, exactly as printed. Edits re-run the check after a short pause, without reading the
+    image again.
+  - Right, in order (first in the page's reading order too, so a phone shows the verdict first):
     1. The verdict panel: a 4 px top bar in the verdict color, the verdict, the reasons, and the
-       limit of the check in an inset.
+       limit of the check in an inset. When the numbers on screen are no longer the ones the
+       verdict was computed for, the panel says "Out of date" and is dimmed until the new check
+       arrives, or offers "Try again" when it failed.
     2. "When the market was last at these prices": the main answer, with the question "When did you
        see this post?" (Just now, Yesterday, or a date and time). The answer never changes the
        verdict.

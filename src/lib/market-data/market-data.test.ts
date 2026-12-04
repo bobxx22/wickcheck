@@ -333,6 +333,13 @@ describe("gatherMarketData", () => {
     expect(log.filter((l) => l.includes("/ohlc/range")).length).toBe(5);
   });
 
+  it("keeps the other coins with the ticker on offer after the user picks one", async () => {
+    const { cg, fields } = setup(10.01);
+    const data = await gatherMarketData(fields, { coinId: "test-coin" }, { coingecko: cg, venues: null, now: NOW });
+    expect(data.coin).toMatchObject({ id: "test-coin", confidence: "user" });
+    expect(data.coin!.alternatives.map((a) => a.id)).toEqual(["test-coin"]);
+  });
+
   it("fetches hourly candles around an old printed date", async () => {
     const { log, cg, fields } = setup(10.01);
     await gatherMarketData({ ...fields, datetimeText: "2026-06-01 10:00", timezoneText: "UTC" }, {}, { coingecko: cg, venues: null, now: NOW });

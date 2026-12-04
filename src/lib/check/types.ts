@@ -175,8 +175,13 @@ export const EMPTY_MARKET: MarketData = {
 export interface CheckOptions {
   /** Current time, ms UTC. Passed in so results are reproducible. */
   now: number;
-  /** When the user saw the post, ms UTC. */
+  /** When the user saw the post, ms UTC: the latest moment it can have been. */
   postSeenAt?: number | null;
+  /**
+   * The earliest moment, when the user named a day rather than a minute ("yesterday"). Claims that
+   * the screenshot is older than the post are measured from it, claims that it is fresh from postSeenAt.
+   */
+  postSeenFrom?: number | null;
   /** Known from elsewhere (for example a wallet's fills). */
   entryTime?: number | null;
   exitTime?: number | null;

@@ -824,6 +824,9 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
     return skip("The card's price was not found in the market history before that time.");
   }
   const gap = Math.max(0, R - shown.end);
+  // A post seen "yesterday" was seen at some moment of that day: fresh only if fresh at its end, old
+  // only if old at its start.
+  const gapMin = opts.postSeenAt != null ? Math.max(0, Math.min(opts.postSeenFrom ?? R, R) - shown.end) : gap;
   const evidence: Evidence[] = [rangeEvidence(shown, all, p.exit, pc)];
   let status: CheckResult["status"];
   let summary: string;
@@ -831,9 +834,12 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
     if (gap <= FRESH_WINDOW_MS) {
       status = "pass";
       summary = `The market was at ${p.exit.text} within 24 hours before you saw the post (${describeEpisode(shown)}).`;
-    } else {
+    } else if (gapMin > FRESH_WINDOW_MS) {
       status = "warn";
-      summary = `The market was last at ${p.exit.text} on ${describeEpisode(shown)}, ${describeAgo(gap)} before you saw the post. The screenshot is at least that much older than the post, or its prices were edited.`;
+      summary = `The market was last at ${p.exit.text} on ${describeEpisode(shown)}, ${describeAgo(gapMin)} before you saw the post. The screenshot is at least that much older than the post, or its prices were edited.`;
+    } else {
+      status = "info";
+      summary = `The market was last at ${p.exit.text} on ${describeEpisode(shown)}, between ${describeAgo(gapMin)} and ${describeAgo(gap)} before you saw the post. The time you saw it would tell more.`;
     }
   } else {
     status = "info";

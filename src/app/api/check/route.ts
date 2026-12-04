@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { checkCard, CheckRequestSchema } from "@/lib/server/check-card";
-import { clientKey, RateLimiter } from "@/lib/server/limits";
+import { clientKey, fromAnotherSite, RateLimiter } from "@/lib/server/limits";
 
 // Bybit refuses requests from US addresses: vercel.json runs the functions in Frankfurt.
 export const runtime = "nodejs";
@@ -11,6 +11,9 @@ export const maxDuration = 20;
 const perClient = new RateLimiter(240, 3_600_000);
 
 export async function POST(request: Request) {
+  if (fromAnotherSite(request)) {
+    return NextResponse.json({ error: "Checks are run only for this site's own page." }, { status: 403 });
+  }
   if (!perClient.take(clientKey(request), Date.now())) {
     return NextResponse.json({ error: "Too many checks from your network in the last hour. Try again later." }, { status: 429 });
   }

@@ -20,11 +20,15 @@ function deps(result: ReadResult = ok, over: Partial<ReadDeps> = {}) {
     },
     cache: new Map(),
     perClient: new RateLimiter(2, 3_600_000),
+    perMinute: new RateLimiter(100, 60_000),
     budget: new DailyBudget(1),
     ...over,
   };
   return { d, calls };
 }
+
+/** A different image each time, so no reading comes from memory. */
+const png = (n: number) => new Uint8Array([...PNG, n & 255, n >> 8]);
 
 describe("sniffImage", () => {
   it("trusts the bytes, not the name", () => {
@@ -70,6 +74,32 @@ describe("readImage", () => {
     await readImage(PNG, "a", NOW, d);
     expect(await readImage(JPEG, "a", NOW, d)).toMatchObject({ ok: false, code: "paused" });
     expect(await readImage(JPEG, "a", NOW + 86_400_000, d)).toMatchObject({ ok: true });
+  });
+
+  it("caps readings per minute for everyone, without counting clients turned away", async () => {
+    const { d } = deps(ok, { perClient: new RateLimiter(1, 3_600_000), perMinute: new RateLimiter(3, 60_000) });
+    // One network over its own limit does not use up the shared minute.
+    await readImage(png(1), "a", NOW, d);
+    for (let i = 2; i < 10; i++) expect(await readImage(png(i), "a", NOW, d)).toMatchObject({ code: "rate_limited" });
+    expect(await readImage(png(20), "b", NOW, d)).toMatchObject({ ok: true });
+    expect(await readImage(png(21), "c", NOW, d)).toMatchObject({ ok: true });
+    expect(await readImage(png(22), "d", NOW, d)).toMatchObject({ ok: false, code: "busy" });
+    expect(await readImage(png(23), "d", NOW + 61_000, d)).toMatchObject({ ok: true });
+  });
+
+  it("counts a reading that failed without an answer toward the day's budget", async () => {
+    const budget = new DailyBudget(0.005);
+    const d: ReadDeps = {
+      read: async () => {
+        throw new Error("parser blew up");
+      },
+      cache: new Map(),
+      perClient: new RateLimiter(100, 3_600_000),
+      perMinute: new RateLimiter(100, 60_000),
+      budget,
+    };
+    for (let i = 0; i < 3; i++) expect(await readImage(png(i), "a", NOW, d)).toMatchObject({ ok: false, code: "unavailable" });
+    expect(await readImage(png(9), "a", NOW, d)).toMatchObject({ ok: false, code: "paused" });
   });
 
   it("asks for manual entry when the image cannot be read or no reader is set up", async () => {

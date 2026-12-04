@@ -9,7 +9,7 @@ export function Footer() {
           <span aria-hidden="true">·</span>
           <span>Not financial or trading advice.</span>
           <span aria-hidden="true">·</span>
-          <span>Screenshots are read in memory and never stored.</span>
+          <span>A screenshot goes once to a reading service and is never stored.</span>
         </div>
         <a
           href="https://www.coingecko.com"

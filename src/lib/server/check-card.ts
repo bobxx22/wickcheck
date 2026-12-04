@@ -38,7 +38,9 @@ const time = z.number().int().min(Date.UTC(2017, 0, 1)).max(Date.UTC(2100, 0, 1)
 
 export const CheckRequestSchema = z.object({
   fields: CardFieldsSchema,
+  /** The latest moment the user can have seen the post, and the earliest when they named a day. */
   postSeenAt: time,
+  postSeenFrom: time,
   entryTime: time,
   exitTime: time,
   coinId: z.string().trim().max(100).regex(/^[a-z0-9-]+$/).nullable().optional(),
@@ -68,7 +70,8 @@ export async function checkCard(req: CheckRequest, now: number, deps = clients()
   const fields: CardFields = req.fields;
   // A post cannot be seen in the future: such a time is ignored rather than trusted.
   const postSeenAt = req.postSeenAt != null && req.postSeenAt <= now + 86_400_000 ? req.postSeenAt : null;
+  const postSeenFrom = postSeenAt != null && req.postSeenFrom != null && req.postSeenFrom <= postSeenAt ? req.postSeenFrom : null;
   const data = await gatherMarketData(fields, { coinId: req.coinId ?? null, postSeenAt }, { coingecko: deps.coingecko, venues: deps.venues, now });
-  const report = runChecks(fields, data, { now, postSeenAt, entryTime: req.entryTime ?? null, exitTime: req.exitTime ?? null });
+  const report = runChecks(fields, data, { now, postSeenAt, postSeenFrom, entryTime: req.entryTime ?? null, exitTime: req.exitTime ?? null });
   return { report, coin: data.coin, notes: data.notes, checkedAt: now };
 }

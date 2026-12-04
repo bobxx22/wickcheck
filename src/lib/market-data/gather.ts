@@ -118,8 +118,10 @@ async function resolveCoin(
     };
   };
   if (opts.coinId) {
-    const [r] = await cg.coinsById([opts.coinId]);
-    return r ? byId(r, "user", []) : { coin: null, multiplier: symbol.multiplier };
+    // The other coins with this ticker stay on offer, so a pick can be changed.
+    const [[r], rows] = await Promise.all([cg.coinsById([opts.coinId]), cg.coinsBySymbol(symbol.base).catch((): CoinRow[] => [])]);
+    const alternatives = chooseCoin(rows, raw.map((x) => x / symbol.multiplier))?.alternatives ?? [];
+    return r ? byId(r, "user", alternatives) : { coin: null, multiplier: symbol.multiplier };
   }
   let multiplier = symbol.multiplier;
   let rows = await cg.coinsBySymbol(symbol.base);

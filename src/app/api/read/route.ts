@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { clientKey } from "@/lib/server/limits";
+import { clientKey, fromAnotherSite } from "@/lib/server/limits";
 import { MAX_IMAGE_BYTES, READ_STATUS, readDeps, readImage } from "@/lib/server/read-image";
 
 export const runtime = "nodejs";
@@ -10,6 +10,9 @@ const noStore = { "cache-control": "no-store" };
 
 /** The image is read in memory and dropped: it is never stored or logged. */
 export async function POST(request: Request) {
+  if (fromAnotherSite(request)) {
+    return NextResponse.json({ ok: false, code: "unavailable", error: "Screenshots are read only for this site's own page." }, { status: 403, headers: noStore });
+  }
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_IMAGE_BYTES + 64 * 1024) {
     return NextResponse.json({ ok: false, code: "too_large", error: "The image is larger than 4 MB." }, { status: 413, headers: noStore });

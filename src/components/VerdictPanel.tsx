@@ -1,25 +1,53 @@
-import { CircleCheck, CircleExclamationPoint, CircleQuestionMark } from "lucide-react";
+import { CircleCheck, CircleExclamationPoint, CircleQuestionMark, RefreshCw } from "lucide-react";
+import type { Ref } from "react";
 
 import type { CheckReport } from "@/lib/check/types";
 import { VERDICT_STYLE } from "@/lib/client/format";
 
 const ICON = { mismatch: CircleExclamationPoint, no_contradictions: CircleCheck, not_enough_data: CircleQuestionMark };
 
+interface Props {
+  report: CheckReport;
+  /** The numbers on screen changed since this report, or the check of the new ones failed. */
+  stale: "checking" | "failed" | null;
+  /** Why the check of the new numbers failed. */
+  failure?: string | null;
+  onRetry: () => void;
+  headingRef?: Ref<HTMLHeadingElement>;
+}
+
 /** One large verdict, why, and the limit of the check right under it. */
-export function VerdictPanel({ report }: { report: CheckReport }) {
+export function VerdictPanel({ report, stale, failure, onRetry, headingRef }: Props) {
   const style = VERDICT_STYLE[report.verdict];
   const Icon = ICON[report.verdict];
   // A pass lists every check that agreed: the first few say enough.
   const reasons = report.verdict === "no_contradictions" ? report.reasons.slice(0, 3) : report.reasons;
   return (
-    <section className="panel overflow-hidden" aria-live="polite">
-      <div className={`h-1 ${style.line}`} />
-      <div className="p-5 sm:p-6">
+    <section className="panel overflow-hidden">
+      <div className={`h-1 ${stale ? "bg-line-strong" : style.line}`} />
+      {stale && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-subtle px-5 py-2.5 text-[13px] text-ink-2 sm:px-6">
+          <span className="inline-flex items-center gap-1.5">
+            {stale === "checking" && <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+            {stale === "checking"
+              ? "Out of date: checking the new numbers…"
+              : `Out of date: these results are for the previous numbers. ${failure ?? "The new check failed."}`}
+          </span>
+          {stale === "failed" && (
+            <button type="button" onClick={onRetry} className="chip h-7 text-[12px]">
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+      <div className={`p-5 sm:p-6 ${stale ? "opacity-55" : ""}`}>
         <div className={`mb-2 inline-flex items-center gap-1.5 rounded border border-current/25 px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] ${style.color} ${style.tint}`}>
           <Icon className="h-3.5 w-3.5" aria-hidden="true" />
           {style.tag}
         </div>
-        <h2 className={`text-[24px] font-semibold leading-[1.12] tracking-[-0.03em] sm:text-[32px] ${style.color}`}>{report.verdictLabel}</h2>
+        <h2 ref={headingRef} tabIndex={-1} className={`text-[24px] font-semibold leading-[1.12] tracking-[-0.03em] outline-none sm:text-[32px] ${style.color}`}>
+          {report.verdictLabel}
+        </h2>
         {reasons.length > 0 && (
           <ul className="mt-3 space-y-1.5 text-[14px] leading-[1.45] text-ink-2">
             {reasons.map((r, i) => (

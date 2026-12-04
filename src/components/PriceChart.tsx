@@ -20,10 +20,10 @@ const PLOT_H = H - PAD.t - PAD.b;
 
 /**
  * Candles around the moment the market was last at the card's price, with the card's prices on top.
- * Lines sit at the prices on the chart's scale (a USDT price on CoinGecko's USD scale); labels show
- * the numbers as the card prints them.
+ * Lines sit at the prices on the chart's scale (a USDT price on CoinGecko's USD scale, a 1000-coin
+ * contract's price per coin); labels show the card's number and, where it differs, the drawn one.
  */
-export function PriceChart({ chart, printed }: { chart: ChartData; printed: Record<string, string | null> }) {
+export function PriceChart({ chart, printed, beforePost }: { chart: ChartData; printed: Record<string, string | null>; beforePost: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   // Drawn at the width it is shown at, so the labels keep their size on a phone.
   const [W, setW] = useState(720);
@@ -37,11 +37,21 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
   }, []);
   const PLOT_W = W - PAD.l - PAD.r;
   const candles = chart.candles;
-  const label = (m: { label: string; price: number }) => printed[m.label] ?? fmtPrice(m.price);
-  const converted = chart.markers.some((m) => {
+  /** The drawn price over the card's price, or null when they are the same number. */
+  const ratio = (m: { label: string; price: number }) => {
     const p = Math.abs(parsePrinted(printed[m.label])?.value ?? 0);
-    return p > 0 && Math.abs(m.price / p - 1) > 0.0005;
-  });
+    return p > 0 && Math.abs(m.price / p - 1) > 0.0005 ? m.price / p : null;
+  };
+  const legend = (m: { label: string; price: number }) => {
+    const text = printed[m.label];
+    if (!text) return fmtPrice(m.price);
+    return ratio(m) == null ? text : `${text} (${fmtPrice(m.price)} on the chart)`;
+  };
+  // The tag sits on the axis, so it shows the number the axis uses.
+  const tag = (m: { label: string; price: number }) => (ratio(m) == null && printed[m.label] ? printed[m.label]! : fmtPrice(m.price));
+  const ratios = chart.markers.map(ratio).filter((r): r is number => r != null);
+  const perCoin = ratios.some((r) => r < 0.01);
+  const converted = ratios.length > 0;
 
   const scale = useMemo(() => {
     let lo = Infinity;
@@ -104,7 +114,7 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
                 <svg width="14" height="4" aria-hidden="true">
                   <line x1="0" x2="14" y1="2" y2="2" stroke={s.color} strokeWidth="1.5" strokeDasharray={s.dash} />
                 </svg>
-                {m.label} {label(m)}
+                {m.label} {legend(m)}
                 {!scale.inScale.has(m.label) && " (off the chart)"}
               </span>
             );
@@ -128,7 +138,7 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
             <span>
               {fmtUtc(candles[0]!.t)} – {fmtUtc(candles[candles.length - 1]!.t)}
             </span>
-            <span className="text-muted">Point at a candle to read it</span>
+            <span className="text-muted">Point at or tap a candle to read it</span>
           </>
         )}
       </div>
@@ -139,7 +149,13 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
           className="block h-auto w-full touch-pan-y select-none"
           role="img"
           aria-label={`${chart.source} around the time the market was last at the card's price`}
-          onPointerLeave={() => setHover(null)}
+          // A finger lifts off the screen: on touch the readout stays until the next tap.
+          onPointerLeave={(e) => e.pointerType !== "touch" && setHover(null)}
+          onPointerDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const rel = (((e.clientX - rect.left) / rect.width) * W - PAD.l) / PLOT_W;
+            setHover(Math.max(0, Math.min(candles.length - 1, Math.floor(rel * candles.length))));
+          }}
           onPointerMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const rel = (((e.clientX - rect.left) / rect.width) * W - PAD.l) / PLOT_W;
@@ -185,7 +201,7 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
                   <line x1={PAD.l} x2={W - PAD.r} y1={my} y2={my} stroke={s.color} strokeWidth="1.3" strokeDasharray={s.dash} />
                   <rect x={W - PAD.r + 2} y={my - 7.5} width={PAD.r - 4} height={15} rx="3" fill={s.color} />
                   <text x={W - PAD.r + 6} y={my + 3} fontSize="8.5" fill="#ffffff" fontFamily="var(--font-mono)">
-                    {s.tag} {label(m)}
+                    {s.tag} {tag(m)}
                   </text>
                 </g>
               );
@@ -211,8 +227,16 @@ export function PriceChart({ chart, printed }: { chart: ChartData; printed: Reco
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-4 py-2 text-[11.5px] text-muted">
         <span>
-          {markIdx != null ? "The green band is when the market was last at the card's price. " : ""}
-          {converted ? "The card's prices are drawn on the chart's USD scale. " : ""}
+          {markIdx != null
+            ? beforePost
+              ? "The green band is the last time before you saw the post that the market was at the card's price. "
+              : "The green band is when the market was last at the card's price. "
+            : ""}
+          {perCoin
+            ? "The card's contract holds many coins, so its prices are drawn per coin. "
+            : converted
+              ? "The card's prices are drawn on the chart's USD scale. "
+              : ""}
           Times in UTC.
         </span>
         {fromCoinGecko && (

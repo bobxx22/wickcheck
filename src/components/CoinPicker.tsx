@@ -14,25 +14,35 @@ function fmtCap(n: number | null): string {
 
 /** A ticker several coins share: the user picks, the check does not guess. */
 export function CoinPicker({ coin, selected, onPick }: { coin: CoinChoice; selected: string | null; onPick: (id: string) => void }) {
-  const ambiguous = coin.confidence === "ambiguous";
   const [opened, setOpened] = useState(false);
-  if (coin.alternatives.length < 2) return null;
-  const open = opened || ambiguous;
-  const active = selected ?? coin.id;
+  const ambiguous = coin.confidence === "ambiguous";
+  if (coin.alternatives.length < 2) {
+    // With no other coin to offer, still say which coin a pick put in use.
+    return selected ? <p className="px-1 text-[12.5px] text-ink-2">Checked as {coin.name}, your pick.</p> : null;
+  }
+  const mustPick = ambiguous && !selected;
+  const misfit = ambiguous && selected != null;
+  const open = opened || mustPick || misfit;
+  // Nothing is shown as picked before the user picks, when the check could not decide.
+  const active = selected ?? (ambiguous ? null : coin.id);
   return (
     <section className={`rounded-[14px] border p-3.5 ${ambiguous ? "border-warn/30 bg-warn/7" : "border-line bg-card"}`}>
-      {ambiguous ? (
+      {mustPick || misfit ? (
         <>
           <h3 className="eyebrow mb-1">Pick the coin</h3>
-          <p className="mb-2.5 text-[12.5px] text-ink-2">Several coins use the ticker {coin.symbol}. Pick the one the card means: until then the market is not counted.</p>
+          <p className="mb-2.5 text-[12.5px] text-ink-2">
+            {misfit
+              ? `The card's prices do not fit ${coin.name}, so the market is not counted. Pick another coin?`
+              : `Several coins use the ticker ${coin.symbol}. Pick the one the card means: until then the market is not counted.`}
+          </p>
         </>
       ) : (
         <button type="button" className="text-left text-[12.5px] text-ink-2 underline underline-offset-2 hover:text-ink" onClick={() => setOpened((v) => !v)} aria-expanded={open}>
-          Checked as {coin.name}. Several coins use {coin.symbol}: pick another?
+          {selected ? `Checked as ${coin.name}, your pick. Change it?` : `Checked as ${coin.name}. Several coins use ${coin.symbol}: pick another?`}
         </button>
       )}
       {open && (
-        <div className={`flex max-h-[220px] flex-col gap-1.5 overflow-y-auto ${ambiguous ? "" : "mt-2.5"}`}>
+        <div className={`flex max-h-[220px] flex-col gap-1.5 overflow-y-auto ${mustPick || misfit ? "" : "mt-2.5"}`}>
           {coin.alternatives.map((a) => (
             <button
               key={a.id}

@@ -67,6 +67,20 @@ describe("an undated card", () => {
     expect(check(r, "freshness").status).toBe("warn");
     expect(check(r, "freshness").summary).toMatch(/traded there later/);
   });
+
+  it("measures a post seen on some day from the start of that day when calling the screenshot older", () => {
+    const day = (start: number) => ({ now: NOW, postSeenFrom: start, postSeenAt: start + DAY - 60_000 });
+    // Seen during a day that starts 2 h after the prices: maybe 2 h, maybe 26 h later. Neither fresh nor old.
+    const unsure = check(runChecks(LONG, data, day(EP_END + 2 * HOUR)), "freshness");
+    expect(unsure.status).toBe("info");
+    expect(unsure.summary).toMatch(/between 2 h and 26 h before you saw the post/);
+    // A day that starts 30 h after the prices: older at any moment of it.
+    const old = check(runChecks(LONG, data, day(EP_END + 30 * HOUR)), "freshness");
+    expect(old.status).toBe("warn");
+    expect(old.summary).toMatch(/30 h before you saw the post/);
+    // A day that ends within a day of the prices: fresh at any moment of it.
+    expect(check(runChecks(LONG, data, day(EP_END - 12 * HOUR)), "freshness").status).toBe("pass");
+  });
 });
 
 describe("a price the coin never had", () => {
