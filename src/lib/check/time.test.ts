@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+
+import { ALL_OFFSETS, buildHypotheses, parseCardDatetime, parseTimezone, tzLabel } from "./time";
+
+const REF = Date.UTC(2026, 11, 4, 12, 0); // 2026-12-04 12:00 UTC
+
+describe("parseCardDatetime", () => {
+  it("reads month-day without a year and keeps both orders", () => {
+    const t = parseCardDatetime("11-04 20:57")!;
+    expect(t.precision).toBe("minute");
+    expect(t.candidates.map((c) => [c.month, c.day])).toEqual([
+      [11, 4],
+      [4, 11],
+    ]);
+    expect(t.candidates[0]).toMatchObject({ year: null, hour: 20, minute: 57 });
+  });
+
+  it("reads ISO-like dates with seconds", () => {
+    const t = parseCardDatetime("2026-11-23 15:41:08")!;
+    expect(t.precision).toBe("second");
+    expect(t.candidates).toEqual([{ year: 2026, month: 11, day: 23, hour: 15, minute: 41, second: 8 }]);
+  });
+
+  it("reads European day.month.year", () => {
+    const t = parseCardDatetime("23.11.2026 15:41")!;
+    expect(t.candidates).toEqual([{ year: 2026, month: 11, day: 23, hour: 15, minute: 41, second: null }]);
+  });
+
+  it("reads month names and 12-hour clocks", () => {
+    const t = parseCardDatetime("Nov 23, 2026 3:41 PM")!;
+    expect(t.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 23, hour: 15, minute: 41 });
+    const u = parseCardDatetime("23 November 2026")!;
+    expect(u.precision).toBe("day");
+    expect(u.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 23, hour: null });
+  });
+
+  it("drops impossible readings", () => {
+    const t = parseCardDatetime("13/11/2026 10:00")!;
+    expect(t.candidates).toHaveLength(1);
+    expect(t.candidates[0]).toMatchObject({ month: 11, day: 13 });
+  });
+
+  it("does not treat a bare clock as a date", () => {
+    expect(parseCardDatetime("21:47")).toBeNull();
+    expect(parseCardDatetime("")).toBeNull();
+  });
+});
+
+describe("parseTimezone", () => {
+  it.each([
+    ["UTC+8", 480],
+    ["(UTC+08:00)", 480],
+    ["GMT-3:30", -210],
+    ["UTC−5", -300],
+    ["UTC", 0],
+    ["+3", 180],
+  ] as const)("%s", (text, minutes) => {
+    expect(parseTimezone(text)).toBe(minutes);
+  });
+
+  it("needs a UTC or GMT prefix inside a date string", () => {
+    expect(parseTimezone("2026-11-23 15:41", false)).toBeNull();
+    expect(parseTimezone("2026-11-23 15:41 UTC+8", false)).toBe(480);
+  });
+});
+
+describe("buildHypotheses", () => {
+  it("tries every zone for both date orders and picks the latest year", () => {
+    const hyps = buildHypotheses(parseCardDatetime("11-04 20:57")!, null, REF);
+    expect(hyps).toHaveLength(ALL_OFFSETS.length * 2);
+    const utc3 = hyps.find((h) => h.label === "UTC+3" && h.parts.month === 11)!;
+    expect(new Date(utc3.start).toISOString()).toBe("2026-11-04T17:57:00.000Z");
+    expect(utc3.end - utc3.start).toBe(60_000);
+  });
+
+  it("puts a date that would be in the future into the previous year", () => {
+    const [h] = buildHypotheses(parseCardDatetime("12-31 23:00")!, 0, REF);
+    expect(new Date(h!.start).toISOString()).toBe("2025-12-31T23:00:00.000Z");
+  });
+
+  it("uses the printed zone only", () => {
+    const hyps = buildHypotheses(parseCardDatetime("2026-11-23 15:41")!, 480, REF);
+    expect(hyps).toHaveLength(1);
+    expect(new Date(hyps[0]!.start).toISOString()).toBe("2026-11-23T07:41:00.000Z");
+  });
+
+  it("drops readings after the reference time", () => {
+    expect(buildHypotheses(parseCardDatetime("2027-01-05 10:00")!, 0, REF)).toHaveLength(0);
+  });
+
+  it("labels zones", () => {
+    expect(tzLabel(0)).toBe("UTC");
+    expect(tzLabel(330)).toBe("UTC+5:30");
+    expect(tzLabel(-210)).toBe("UTC-3:30");
+  });
+});

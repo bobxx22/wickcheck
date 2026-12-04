@@ -1,0 +1,12 @@
+.env*
+!.env.example
+samples/
+node_modules/
+.next/
+.vercel/
+*.log
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+# Local market-data cache and quality-run output (CoinGecko terms: no redistribution of raw responses)
+.cache/

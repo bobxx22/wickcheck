@@ -1,0 +1,234 @@
+/** Checks that need only the numbers on the card. */
+import { fmtSig, interval, type ParsedCard, type Printed } from "./parse";
+import type { CheckResult, Side } from "./types";
+
+/** Fraction of the position's value; ROI moves by this times the leverage. */
+const FEES = {
+  /** Live positions: exchanges compute ROI on the initial margin, sometimes with the closing fee in it. */
+  open: { absPp: 0.5, rel: 0.03, belowPerLev: 0, abovePerLev: 0 },
+  /**
+   * Closed trades: the printed result can be net of trading fees (up to about 0.06% a side at the
+   * big venues, plus up to 0.05% builder fees a side on Phoenix) and funding paid or received.
+   */
+  closed: { absPp: 0.5, rel: 0.03, belowPerLev: 0.3, abovePerLev: 0.1 },
+} as const;
+
+/** ROI in percent over the whole rounding interval of entry and exit: [min, max]. */
+export function roiRange(side: Side, lev: number, entry: Printed, exit: Printed, inverse = false): [number, number] {
+  const [eLo, eHi] = interval(entry);
+  const [xLo, xHi] = interval(exit);
+  let lo: number;
+  let hi: number;
+  if (!inverse) {
+    // linear contracts: long (x - e) / e, short (e - x) / e
+    if (side === "long") [lo, hi] = [(xLo - eHi) / eHi, (xHi - eLo) / eLo];
+    else [lo, hi] = [(eLo - xHi) / eLo, (eHi - xLo) / eHi];
+  } else {
+    // inverse (coin-margined): long (x - e) / x, short (e - x) / x
+    if (side === "long") [lo, hi] = [1 - eHi / xLo, 1 - eLo / xHi];
+    else [lo, hi] = [eLo / xHi - 1, eHi / xLo - 1];
+  }
+  return [lo * lev * 100, hi * lev * 100];
+}
+
+export function roiPoint(side: Side, lev: number, entry: number, exit: number): number {
+  const move = side === "long" ? (exit - entry) / entry : (entry - exit) / entry;
+  return move * lev * 100;
+}
+
+function signed(v: number, decimals = 2): string {
+  return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(decimals)}`;
+}
+
+export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
+  const title = "PnL % against entry, exit and leverage";
+  const missing = [
+    !p.side && "direction",
+    !p.leverage && "leverage",
+    !p.entry && "entry price",
+    !p.exit && "exit price",
+    !p.pct && "PnL %",
+  ].filter(Boolean);
+  if (missing.length) {
+    return { id: "math", status: "skipped", title, summary: `Not checked: the card has no ${missing.join(", ")}.`, evidence: [] };
+  }
+  const side = p.side!;
+  const lev = p.leverage!;
+  const entry = p.entry!;
+  const exit = p.exit!;
+  const pct = p.pct!;
+  const point = roiPoint(side, lev, entry.value, exit.value);
+  const formula =
+    side === "long"
+      ? `(${exit.text} − ${entry.text}) ÷ ${entry.text} × ${fmtSig(lev)} × 100 = ${signed(point)}%`
+      : `(${entry.text} − ${exit.text}) ÷ ${entry.text} × ${fmtSig(lev)} × 100 = ${signed(point)}%`;
+
+  if (platform && /phoenix/i.test(platform)) {
+    // Phoenix prints the account's leverage and divides PnL by the subaccount's margin, so the
+    // percent is generally not price move times the leverage on the card.
+    const implied = point / lev !== 0 ? pct.value / (point / lev) : null;
+    return {
+      id: "math",
+      status: "skipped",
+      title,
+      summary:
+        "Not checked: Phoenix cards divide PnL by the account's margin, not by the leverage shown." +
+        (implied ? ` The printed ${pct.text} equals a price move at ${implied.toFixed(1)}x.` : ""),
+      evidence: [{ kind: "formula", text: formula }],
+    };
+  }
+
+  const allowance = p.isOpen ? FEES.open : FEES.closed;
+  const candidates = [roiRange(side, lev, entry, exit)];
+  if (p.symbol?.quote === "USD") candidates.push(roiRange(side, lev, entry, exit, true));
+  const [pLo, pHi] = interval(pct);
+  let bestGap = Infinity;
+  let window: [number, number] = [0, 0];
+  for (const [lo, hi] of candidates) {
+    const mid = (lo + hi) / 2;
+    const below = allowance.absPp + allowance.rel * Math.abs(mid) + allowance.belowPerLev * lev;
+    const above = allowance.absPp + allowance.rel * Math.abs(mid) + allowance.abovePerLev * lev;
+    const wLo = lo - below;
+    const wHi = hi + above;
+    const gap = pHi < wLo ? wLo - pHi : pLo > wHi ? pLo - wHi : 0;
+    if (gap < bestGap) {
+      bestGap = gap;
+      window = [wLo, wHi];
+    }
+  }
+  const evidence = [
+    { kind: "formula" as const, text: formula },
+    {
+      kind: "note" as const,
+      text:
+        `Accepted ${signed(window[0])}% to ${signed(window[1])}%: rounding of the printed prices` +
+        (p.isOpen ? ", plus 0.5 pp and 3% for how exchanges round ROI." : ", plus fees and funding of a closed trade."),
+    },
+  ];
+  if (bestGap === 0) {
+    return {
+      id: "math",
+      status: "pass",
+      title,
+      summary: `${pct.text} matches a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} (${signed(point)}%).`,
+      evidence,
+    };
+  }
+  return {
+    id: "math",
+    status: "fail",
+    title,
+    summary: `The card shows ${pct.text}, but a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} makes ${signed(point)}%.`,
+    evidence,
+  };
+}
+
+/** Ratio test with rounding: how far apart two intervals are, as a factor (1 = touching). */
+function factorApart(aLo: number, aHi: number, bLo: number, bHi: number): number {
+  if (aHi >= bLo && bHi >= aLo) return 1;
+  if (aHi < bLo) return aHi > 0 ? bLo / aHi : Infinity;
+  return bHi > 0 ? aLo / bHi : Infinity;
+}
+
+export function checkPnlAmount(p: ParsedCard): CheckResult {
+  const title = "PnL amount against margin or position size";
+  const amount = p.amount;
+  if (!amount) return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: no PnL amount on the card.", evidence: [] };
+
+  // margin × ROI is how exchanges define ROI, so it is the first choice.
+  if (p.margin && p.pct) {
+    const [mLo, mHi] = interval(p.margin);
+    const [rLo, rHi] = interval(p.pct);
+    const products = [mLo * rLo, mLo * rHi, mHi * rLo, mHi * rHi].map((v) => v / 100);
+    const eLo = Math.min(...products);
+    const eHi = Math.max(...products);
+    const expected = (p.margin.value * p.pct.value) / 100;
+    const formula = `${p.margin.text} × ${p.pct.text} = ${fmtSig(expected)}`;
+    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %");
+  }
+
+  if (p.size && p.entry && p.exit && p.side) {
+    // The size can be printed in the quote currency or in coins; try both readings.
+    const [mLo, mHi] = roiRange(p.side, 1, p.entry, p.exit).map((v) => v / 100) as [number, number];
+    const [eLo, eHi] = interval(p.entry);
+    const [xLo, xHi] = interval(p.exit);
+    const [dLo, dHi] = p.side === "long" ? [xLo - eHi, xHi - eLo] : [eLo - xHi, eHi - xLo];
+    const [sLo, sHi] = interval(p.size);
+    const span = (a: number, b: number, c: number, d: number): [number, number] => {
+      const v = [a * c, a * d, b * c, b * d];
+      return [Math.min(...v), Math.max(...v)];
+    };
+    const readings = [
+      { label: `${p.size.text} × price move`, range: span(sLo, sHi, mLo, mHi) },
+      { label: `${p.size.text} coins × (exit − entry)`, range: span(sLo, sHi, dLo, dHi) },
+    ];
+    const [aLo, aHi] = interval(amount);
+    const best = readings.reduce((a, b) =>
+      factorApart(Math.abs(aLo), Math.abs(aHi), Math.abs(b.range[0]), Math.abs(b.range[1])) <
+      factorApart(Math.abs(aLo), Math.abs(aHi), Math.abs(a.range[0]), Math.abs(a.range[1]))
+        ? b
+        : a,
+    );
+    const mid = (best.range[0] + best.range[1]) / 2;
+    return judgeAmount(title, amount, best.range[0], best.range[1], `${best.label} = ${fmtSig(mid)}`, "position size × price move");
+  }
+  return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: the card has no margin or position size to compare with.", evidence: [] };
+}
+
+function judgeAmount(title: string, amount: Printed, eLo: number, eHi: number, formula: string, what: string): CheckResult {
+  const [aLo, aHi] = interval(amount);
+  const evidence = [{ kind: "formula" as const, text: formula }];
+  const expectedMid = (eLo + eHi) / 2;
+  const slack = 0.03; // fees and the exchange's own rounding
+  if (eLo <= 0 && eHi >= 0) {
+    // The expected amount is about zero (a tiny price move): only a loose comparison makes sense.
+    const pad = slack * Math.max(Math.abs(eLo), Math.abs(eHi));
+    const ok = aHi >= eLo - pad && aLo <= eHi + pad;
+    return ok
+      ? { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (about ${fmtSig(expectedMid)}).`, evidence }
+      : { id: "pnl_amount", status: "warn", title, summary: `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`, evidence };
+  }
+  if (Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
+    return { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence };
+  }
+  const absA = [Math.abs(aLo), Math.abs(aHi)].sort((x, y) => x - y) as [number, number];
+  const absE = [Math.abs(eLo), Math.abs(eHi)].sort((x, y) => x - y) as [number, number];
+  const f = factorApart(absA[0], absA[1], absE[0] * (1 - slack), absE[1] * (1 + slack));
+  if (f <= 1) return { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (${fmtSig(expectedMid)}).`, evidence };
+  if (f <= 5) {
+    return {
+      id: "pnl_amount",
+      status: "warn",
+      title,
+      summary: `${amount.text} is ${f.toFixed(1)}x away from ${what} (${fmtSig(expectedMid)}). Some exchanges count margin differently.`,
+      evidence,
+    };
+  }
+  return { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)} (${f.toFixed(0)}x apart).`, evidence };
+}
+
+export function checkSizeMargin(p: ParsedCard): CheckResult {
+  const title = "Position size against margin and leverage";
+  if (!p.size || !p.margin || !p.leverage) {
+    return { id: "size_margin", status: "skipped", title, summary: "Not checked: needs size, margin and leverage on the card.", evidence: [] };
+  }
+  const ratios = [{ label: `${p.size.text} ÷ ${p.margin.text}`, value: p.size.value / p.margin.value }];
+  for (const price of [p.entry, p.exit]) {
+    if (price) ratios.push({ label: `${p.size.text} × ${price.text} ÷ ${p.margin.text}`, value: (p.size.value * price.value) / p.margin.value });
+  }
+  const lev = p.leverage;
+  const best = ratios.reduce((a, b) => (Math.abs(Math.log(b.value / lev)) < Math.abs(Math.log(a.value / lev)) ? b : a));
+  const rel = Math.abs(best.value / lev - 1);
+  const rounding = p.size.halfStep / p.size.value + p.margin.halfStep / p.margin.value;
+  const evidence = [{ kind: "formula" as const, text: `${best.label} = ${best.value.toFixed(2)} (card: ${fmtSig(lev)}x)` }];
+  if (rel <= 0.03 + rounding) {
+    return { id: "size_margin", status: "pass", title, summary: `Size ÷ margin = ${best.value.toFixed(2)}, as ${fmtSig(lev)}x leverage implies.`, evidence };
+  }
+  return {
+    id: "size_margin",
+    status: "warn",
+    title,
+    summary: `Size ÷ margin = ${best.value.toFixed(2)}, the card says ${fmtSig(lev)}x. Possible if margin was added or the exchange counts margin differently; otherwise the leverage was edited.`,
+    evidence,
+  };
+}
