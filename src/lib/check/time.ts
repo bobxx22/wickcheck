@@ -29,7 +29,10 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   let s = text
     .toUpperCase()
     .replace(/[   ]/g, " ")
+    .replace(/[−‐‒–—]/g, "-")
     .replace(/(\d)T(\d)/, "$1 $2")
+    // A zone such as "(UTC+08:00)" is not the time of day: drop it before looking for the clock.
+    .replace(/\(?\s*(?:UTC|GMT)\s*(?:[+-]\s*\d{1,2}(?::?\d{2})?)?\s*\)?/g, " ")
     .trim();
 
   let hour: number | null = null;
@@ -135,23 +138,52 @@ export interface TimeHypothesis {
 const SPAN = { day: 86_400_000, minute: 60_000, second: 1_000 } as const;
 
 /**
- * All readings of the printed time: each date candidate in each time zone (or the printed one).
- * A missing year is the latest year that does not put the card after the reference time.
+ * The readings of a card's printed date, the same way for fetching data and for checking it.
+ * `fromUser` means the reference is the user's rough "when I saw the post", which gets a day of slack.
  */
-export function buildHypotheses(parsed: ParsedCardTime, tzOffset: number | null, reference: number): TimeHypothesis[] {
+export function cardTimeHypotheses(
+  datetimeText: string | null,
+  timezoneText: string | null,
+  reference: number,
+  fromUser: boolean,
+): { parsed: ParsedCardTime; tz: number | null; hyps: TimeHypothesis[] } | null {
+  const parsed = parseCardDatetime(datetimeText);
+  if (!parsed) return null;
+  const tz = parseTimezone(timezoneText) ?? parseTimezone(datetimeText, false);
+  const hyps = buildHypotheses(parsed, tz, reference, { futureSlackMs: fromUser ? 86_400_000 : 5 * 60_000 });
+  return { parsed, tz, hyps };
+}
+
+export interface HypothesisOptions {
+  /** How far after the reference a reading may still fall (the user's "when I saw it" is rough). */
+  futureSlackMs?: number;
+  /** For a date without a year: how many years before the latest fitting one are also tried. */
+  yearsBack?: number;
+}
+
+/**
+ * All readings of the printed time: each date candidate in each time zone (or the printed one).
+ * A missing year is read as the latest year that does not put the card after the reference time,
+ * and as the years before it: an old screenshot is a common repost.
+ */
+export function buildHypotheses(parsed: ParsedCardTime, tzOffset: number | null, reference: number, opts: HypothesisOptions = {}): TimeHypothesis[] {
+  const slack = opts.futureSlackMs ?? 60_000;
+  const yearsBack = opts.yearsBack ?? 2;
   const offsets = tzOffset != null ? [tzOffset] : ALL_OFFSETS;
   const refYear = new Date(reference).getUTCFullYear();
   const out: TimeHypothesis[] = [];
   for (const parts of parsed.candidates) {
     for (const off of offsets) {
-      const years = parts.year != null ? [parts.year] : [refYear + 1, refYear, refYear - 1, refYear - 2];
+      const years = parts.year != null ? [parts.year] : Array.from({ length: yearsBack + 3 }, (_, i) => refYear + 1 - i);
+      let taken = 0;
       for (const y of years) {
         if (!validDate(y, parts.month, parts.day)) continue;
         const local = Date.UTC(y, parts.month - 1, parts.day, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0);
         const start = local - off * 60_000;
-        if (start > reference + 60_000) continue;
+        if (start > reference + slack) continue;
         out.push({ offsetMinutes: off, label: tzLabel(off), start, end: start + SPAN[parsed.precision], parts: { ...parts, year: y } });
-        break; // the latest year that fits
+        taken++;
+        if (parts.year != null || taken > yearsBack) break;
       }
     }
   }

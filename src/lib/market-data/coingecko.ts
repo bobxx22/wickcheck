@@ -15,11 +15,13 @@ export interface CoinRow {
   name: string;
   current_price: number | null;
   market_cap: number | null;
+  total_volume?: number | null;
   ath: number | null;
   atl: number | null;
 }
 
 type OhlcRow = [number, number, number, number, number];
+type ChartResponse = { prices?: [number, number][] };
 
 export class CoinGeckoClient {
   private readonly fetchFn: FetchLike;
@@ -65,7 +67,16 @@ export class CoinGeckoClient {
   /** The whole history since listing, in 4-day candles (one call). */
   async allHistory(id: string): Promise<Series> {
     const rows = await this.get<OhlcRow[]>(`/coins/${encodeURIComponent(id)}/ohlc`, { vs_currency: "usd", days: "max", precision: "full" }, 12 * HOUR);
-    return toSeries(rows, "CoinGecko candles since listing", this.now());
+    return { ...toSeries(rows, "CoinGecko candles since listing", this.now()), sinceListing: true };
+  }
+
+  /**
+   * Prices every 5 minutes over the last 24 hours, the newest a minute or two old: they close the
+   * gap after the last full hourly candle. Samples, not candles.
+   */
+  async recent5m(id: string): Promise<Series> {
+    const body = await this.get<ChartResponse>(`/coins/${encodeURIComponent(id)}/market_chart`, { vs_currency: "usd", days: 1, precision: "full" }, 2 * 60_000);
+    return pointsToSeries(body.prices ?? [], "CoinGecko 5-minute prices", this.now());
   }
 
   /** 1-hour candles for any window up to 31 days. */
@@ -77,6 +88,25 @@ export class CoinGeckoClient {
     );
     return toSeries(rows, `CoinGecko 1-hour candles from ${new Date(from).toISOString().slice(0, 13)}h`, this.now());
   }
+}
+
+/** Price samples [time, price] as a series of zero-width candles. */
+export function pointsToSeries(points: [number, number][], label: string, now: number): Series {
+  const sorted = [...points].filter((p) => Array.isArray(p) && Number.isFinite(p[1])).sort((a, b) => a[0] - b[0]);
+  const gaps = sorted.slice(1).map((r, i) => r[0] - sorted[i]![0]);
+  const res = gaps.length ? median(gaps) : 5 * 60_000;
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  return {
+    source: "coingecko",
+    kind: "aggregate",
+    resolutionMs: res,
+    quote: "USD",
+    candles: sorted.map(([t, price]) => ({ t, h: price, l: price, o: price, c: price })),
+    coverage: first && last ? { from: first[0], to: Math.min(last[0], now) } : null,
+    label,
+    points: true,
+  };
 }
 
 function median(xs: number[]): number {

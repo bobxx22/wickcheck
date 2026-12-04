@@ -69,9 +69,11 @@ export function parsePrinted(raw: string | null | undefined, decimalSep: "." | "
   if (!Number.isFinite(value)) return null;
   let decimals = num.includes(".") ? num.length - num.indexOf(".") - 1 : 0;
   let halfStep = 0.5 * 10 ** -decimals;
-  const suffix = s.slice(m.index + m[0].length, m.index + m[0].length + 1).toUpperCase();
-  const scale = SUFFIX[suffix];
-  if (scale && !/^[A-Z]/i.test(s.slice(m.index + m[0].length + 1, m.index + m[0].length + 2))) {
+  // A K, M or B stuck to the digits scales them: "1.2K", "12.5K USDT", "5M PEPE". Spaces are
+  // looked at in the raw text, so "0.5 BTC" stays half a coin.
+  const sfx = /\d([KkMmBb])(?=$|[^A-Za-z])/.exec(raw.trim().replace(DASHES, "-"));
+  const scale = sfx ? SUFFIX[sfx[1]!.toUpperCase()] : undefined;
+  if (scale) {
     value *= scale;
     halfStep *= scale;
     decimals = Math.max(0, decimals - Math.log10(scale));
@@ -96,6 +98,19 @@ export function alternateReading(p: Printed, decimalSep: "." | ","): Printed | n
   const readAsDecimal = seps[0] === decimalSep;
   const value = readAsDecimal ? p.value * 1000 : p.value / 1000;
   return readAsDecimal ? { text: p.text, value, decimals: 0, halfStep: 0.5 } : { text: p.text, value, decimals: 3, halfStep: 0.0005 };
+}
+
+/**
+ * Leverage as printed: "25x", "x75", "25.0X", "2,5x" (a decimal comma), "1,000x" (a thousands comma).
+ * It is read on its own, because a comma here means something else than in the prices.
+ */
+export function parseLeverage(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const m = /\d+(?:[.,]\d+)*/.exec(raw.replace(SPACES, ""));
+  if (!m) return null;
+  const t = /^\d+,\d{1,2}$/.test(m[0]) ? m[0].replace(",", ".") : m[0].replace(/,/g, "");
+  const v = Number(t);
+  return Number.isFinite(v) && v > 0 && v <= 1000 ? v : null;
 }
 
 /** The interval a printed value stands for. */
@@ -192,8 +207,7 @@ export function parseCard(card: CardFields): ParsedCard {
     card.liquidationPrice,
   ];
   const sep = inferDecimalSeparator(numeric);
-  const lev = parsePrinted(card.leverage, ".");
-  const leverage = lev && lev.value > 0 && lev.value <= 1000 ? Math.abs(lev.value) : null;
+  const leverage = parseLeverage(card.leverage);
   const label = card.exitPriceLabel;
   const isOpen =
     card.positionStatus === "open" ||

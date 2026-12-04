@@ -147,7 +147,9 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
     const eHi = Math.max(...products);
     const expected = (p.margin.value * p.pct.value) / 100;
     const formula = `${p.margin.text} × ${p.pct.text} = ${fmtSig(expected)}`;
-    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %");
+    // Round-trip fees on the position's value: below this, opposite signs are just fees on a tiny move.
+    const feeScale = p.leverage ? p.margin.value * p.leverage * 0.003 : 0;
+    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail: true, feeScale });
   }
 
   if (p.size && p.entry && p.exit && p.side) {
@@ -173,12 +175,22 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
         : a,
     );
     const mid = (best.range[0] + best.range[1]) / 2;
-    return judgeAmount(title, amount, best.range[0], best.range[1], `${best.label} = ${fmtSig(mid)}`, "position size × price move");
+    // Sizes can be printed in contracts (0.01 BTC each on some exchanges) and closed results are net
+    // of fees, so this reading only ever warns.
+    return judgeAmount(title, amount, best.range[0], best.range[1], `${best.label} = ${fmtSig(mid)}`, "position size × price move", { canFail: false, feeScale: 0 });
   }
   return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: the card has no margin or position size to compare with.", evidence: [] };
 }
 
-function judgeAmount(title: string, amount: Printed, eLo: number, eHi: number, formula: string, what: string): CheckResult {
+function judgeAmount(
+  title: string,
+  amount: Printed,
+  eLo: number,
+  eHi: number,
+  formula: string,
+  what: string,
+  opts: { canFail: boolean; feeScale: number },
+): CheckResult {
   const [aLo, aHi] = interval(amount);
   const evidence = [{ kind: "formula" as const, text: formula }];
   const expectedMid = (eLo + eHi) / 2;
@@ -192,18 +204,29 @@ function judgeAmount(title: string, amount: Printed, eLo: number, eHi: number, f
       : { id: "pnl_amount", status: "warn", title, summary: `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`, evidence };
   }
   if (Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
-    return { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence };
+    const clear = opts.canFail && Math.abs(amount.value) > opts.feeScale && Math.abs(expectedMid) > opts.feeScale;
+    return clear
+      ? { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence }
+      : {
+          id: "pnl_amount",
+          status: "warn",
+          title,
+          summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}. Fees can flip the sign of a small result.`,
+          evidence,
+        };
   }
   const absA = [Math.abs(aLo), Math.abs(aHi)].sort((x, y) => x - y) as [number, number];
   const absE = [Math.abs(eLo), Math.abs(eHi)].sort((x, y) => x - y) as [number, number];
   const f = factorApart(absA[0], absA[1], absE[0] * (1 - slack), absE[1] * (1 + slack));
   if (f <= 1) return { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (${fmtSig(expectedMid)}).`, evidence };
-  if (f <= 5) {
+  if (f <= 5 || !opts.canFail) {
     return {
       id: "pnl_amount",
       status: "warn",
       title,
-      summary: `${amount.text} is ${f.toFixed(1)}x away from ${what} (${fmtSig(expectedMid)}). Some exchanges count margin differently.`,
+      summary:
+        `${amount.text} is ${f.toFixed(1)}x away from ${what} (${fmtSig(expectedMid)}). ` +
+        (opts.canFail ? "Some exchanges count margin differently." : "Some exchanges print the size in contracts, and closed results are net of fees."),
       evidence,
     };
   }

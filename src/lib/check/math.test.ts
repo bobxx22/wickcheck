@@ -85,6 +85,26 @@ describe("closed trades and contract types", () => {
   });
 });
 
+describe("the amount check does not accuse what fees or units explain", () => {
+  const tiny = card({ symbol: "SOLUSDT", side: "long", leverage: "10x", entryPrice: "100.00", exitPrice: "100.05", positionStatus: "closed" });
+
+  it("only warns when an amount from the position size has the other sign", () => {
+    // A 0.05% move on 10,000: fees turn +5 into -6.
+    expect(run({ ...tiny, positionSize: "10,000", pnlAmount: "-6.00" }).amount.status).toBe("warn");
+  });
+
+  it("only warns when the size may be in contracts", () => {
+    // 100 contracts of 0.01 coin: the amount is 100x what 100 coins would give.
+    expect(run({ ...tiny, positionSize: "100", pnlAmount: "+0.05" }).amount.status).toBe("pass");
+    expect(run({ ...tiny, positionSize: "1", pnlAmount: "+5.00" }).amount.status).toBe("warn");
+  });
+
+  it("only warns on opposite signs that are within the fees, and fails beyond them", () => {
+    expect(run({ ...tiny, margin: "100.00", pnlPercent: "+0.05%", pnlAmount: "-0.03" }).amount.status).toBe("warn");
+    expect(run({ ...sample(0), pnlAmount: "-28.4610" }).amount.status).toBe("fail");
+  });
+});
+
 describe("roiRange", () => {
   it("covers the rounding of a coarse print", () => {
     // "0.41" stands for 0.405..0.415: the card's 73.78% is inside a wide range.

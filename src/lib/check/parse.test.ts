@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SAMPLE_CARDS } from "./fixtures";
-import { alternateReading, inferDecimalSeparator, parseCard, parsePrinted, parseSymbol } from "./parse";
+import { alternateReading, inferDecimalSeparator, parseCard, parseLeverage, parsePrinted, parseSymbol } from "./parse";
 
 describe("parsePrinted", () => {
   it.each([
@@ -30,6 +30,10 @@ describe("parsePrinted", () => {
     const p = parsePrinted("+1.2K")!;
     expect(p.value).toBe(1200);
     expect(p.halfStep).toBe(50);
+    expect(parsePrinted("12.5K USDT")!.value).toBe(12500);
+    expect(parsePrinted("5M PEPE")!.value).toBe(5e6);
+    expect(parsePrinted("0.5 BTC")!.value).toBe(0.5);
+    expect(parsePrinted("25X")!.value).toBe(25);
   });
 
   it("expands subscript zeros", () => {
@@ -53,6 +57,24 @@ describe("inferDecimalSeparator", () => {
     [[null, "0.41"], "."],
   ] as const)("%j -> %s", (texts, sep) => {
     expect(inferDecimalSeparator([...texts])).toBe(sep);
+  });
+});
+
+describe("parseLeverage", () => {
+  it.each([
+    ["25x", 25],
+    ["x75", 75],
+    ["25.0X", 25],
+    ["2,5x", 2.5],
+    ["1,000x", 1000],
+    ["Cross 10x", 10],
+  ] as const)("%s", (text, value) => {
+    expect(parseLeverage(text)).toBe(value);
+  });
+
+  it("rejects nonsense", () => {
+    expect(parseLeverage("x")).toBeNull();
+    expect(parseLeverage("5000x")).toBeNull();
   });
 });
 

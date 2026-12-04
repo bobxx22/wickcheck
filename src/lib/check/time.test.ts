@@ -40,6 +40,13 @@ describe("parseCardDatetime", () => {
     expect(t.candidates[0]).toMatchObject({ month: 11, day: 13 });
   });
 
+  it("does not take a printed time zone for the clock", () => {
+    const t = parseCardDatetime("(UTC+08:00) 2026-11-04 20:57")!;
+    expect(t.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 4, hour: 20, minute: 57 });
+    expect(parseTimezone("(UTC+08:00) 2026-11-04 20:57", false)).toBe(480);
+    expect(parseCardDatetime("2026-11-04 20:57 GMT-3")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
+  });
+
   it("does not treat a bare clock as a date", () => {
     expect(parseCardDatetime("21:47")).toBeNull();
     expect(parseCardDatetime("")).toBeNull();
@@ -65,17 +72,29 @@ describe("parseTimezone", () => {
 });
 
 describe("buildHypotheses", () => {
-  it("tries every zone for both date orders and picks the latest year", () => {
+  it("tries every zone, both date orders and three years when no year is printed", () => {
     const hyps = buildHypotheses(parseCardDatetime("11-04 20:57")!, null, REF);
-    expect(hyps).toHaveLength(ALL_OFFSETS.length * 2);
-    const utc3 = hyps.find((h) => h.label === "UTC+3" && h.parts.month === 11)!;
-    expect(new Date(utc3.start).toISOString()).toBe("2026-11-04T17:57:00.000Z");
-    expect(utc3.end - utc3.start).toBe(60_000);
+    expect(hyps).toHaveLength(ALL_OFFSETS.length * 2 * 3);
+    const utc3 = hyps.filter((h) => h.label === "UTC+3" && h.parts.month === 11);
+    expect(utc3.map((h) => new Date(h.start).toISOString())).toEqual([
+      "2026-11-04T17:57:00.000Z",
+      "2025-11-04T17:57:00.000Z",
+      "2024-11-04T17:57:00.000Z",
+    ]);
+    expect(utc3[0]!.end - utc3[0]!.start).toBe(60_000);
   });
 
-  it("puts a date that would be in the future into the previous year", () => {
+  it("starts from the previous year when this year's date is still ahead", () => {
     const [h] = buildHypotheses(parseCardDatetime("12-31 23:00")!, 0, REF);
     expect(new Date(h!.start).toISOString()).toBe("2025-12-31T23:00:00.000Z");
+  });
+
+  it("keeps a reading a little after a rough reference time", () => {
+    // The user says they saw the post 27 minutes before the card's own time.
+    const share = Date.UTC(2026, 10, 4, 17, 57);
+    const nov = (hs: ReturnType<typeof buildHypotheses>) => hs.filter((h) => h.parts.month === 11).map((h) => h.parts.year);
+    expect(nov(buildHypotheses(parseCardDatetime("11-04 20:57")!, 180, share - 27 * 60_000))).toEqual([2025, 2024, 2023]);
+    expect(nov(buildHypotheses(parseCardDatetime("11-04 20:57")!, 180, share - 27 * 60_000, { futureSlackMs: 86_400_000 }))).toEqual([2026, 2025, 2024]);
   });
 
   it("uses the printed zone only", () => {

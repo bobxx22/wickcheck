@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { HOUR, MINUTE } from "../check/market";
 import { parseSymbol } from "../check/parse";
 import { card } from "../check/testing";
-import { CoinGeckoClient, toSeries, type CoinRow } from "./coingecko";
+import { CoinGeckoClient, pointsToSeries, toSeries, type CoinRow } from "./coingecko";
 import { chooseCoin, gatherMarketData } from "./gather";
 import { MemoryCache, type FetchLike } from "./http";
 import { VenueClient, venueFromPlatform, venueSymbol } from "./venues";
@@ -44,6 +44,16 @@ describe("toSeries", () => {
   });
 });
 
+describe("pointsToSeries", () => {
+  it("keeps 5-minute prices as samples", () => {
+    const s = pointsToSeries([[NOW - 10 * MINUTE, 1], [NOW - 5 * MINUTE, 2], [NOW, 3]], "CoinGecko 5-minute prices", NOW);
+    expect(s.points).toBe(true);
+    expect(s.resolutionMs).toBe(5 * MINUTE);
+    expect(s.candles[1]).toMatchObject({ t: NOW - 5 * MINUTE, h: 2, l: 2 });
+    expect(s.coverage).toEqual({ from: NOW - 10 * MINUTE, to: NOW });
+  });
+});
+
 describe("chooseCoin", () => {
   it("lets the price settle a shared ticker", () => {
     const c = chooseCoin([row("bitway", 2.2, 2.19e9), row("banana-tape-wall", 0.00003, 29e3)], [2.3604, 2.2383])!;
@@ -56,6 +66,13 @@ describe("chooseCoin", () => {
     const c = chooseCoin([row("binance-peg-avalanche", 6.2, 12e6), row("avalanche-2", 6.2, 2.78e9)], [7.002])!;
     expect(c.id).toBe("avalanche-2");
     expect(c.confidence).toBe("market_cap");
+  });
+
+  it("does not let a coin with no market cap lose to a dead one", () => {
+    const dead = row("dead", 0.001, 1e5, 4.1, 0.0009);
+    expect(chooseCoin([dead, { ...row("fresh", 0.0011, 0, 0.002, 0.0005), total_volume: 5e6 }], [0.0011])!.confidence).toBe("ambiguous");
+    expect(chooseCoin([dead, { ...row("fresh", 0.0011, 0, 0.002, 0.0005), total_volume: null }], [0.0011])!.confidence).toBe("ambiguous");
+    expect(chooseCoin([dead, { ...row("junk", 0.0011, 0, 0.002, 0.0005), total_volume: 0 }], [0.0011])!.confidence).toBe("market_cap");
   });
 
   it("admits ambiguity instead of guessing", () => {
@@ -158,6 +175,7 @@ describe("gatherMarketData", () => {
       if (p.endsWith("/coins/test-coin/ohlc") && url.searchParams.get("days") === "90") return hourlyRows(10);
       if (p.endsWith("/coins/test-coin/ohlc") && url.searchParams.get("days") === "max") return [[NOW - 400 * 86_400_000, 5, 12, 4, 6], [NOW, 6, 13, 5, 10]];
       if (p.endsWith("/ohlc/range")) return hourlyRows(10).slice(0, 48);
+      if (p.endsWith("/market_chart")) return { prices: [[NOW - 10 * MINUTE, 12.4], [NOW - 5 * MINUTE, 12.5]] };
       return new Response("not found", { status: 404 });
     }, log);
     const cg = new CoinGeckoClient({ apiKey: "test", fetch: fetchFn, cache: new MemoryCache(() => NOW), clock: () => NOW });
@@ -174,11 +192,21 @@ describe("gatherMarketData", () => {
     expect(log.some((l) => l.includes("days=max"))).toBe(false);
   });
 
-  it("fetches the whole history when a price is not in the last 90 days", async () => {
+  it("fetches the whole history and the latest minutes when a price is not in the last 90 days", async () => {
     const { log, cg, fields } = setup(12.5);
     const data = await gatherMarketData(fields, {}, { coingecko: cg, venues: null, now: NOW });
     expect(log.some((l) => l.includes("days=max"))).toBe(true);
-    expect(data.aggregate).toHaveLength(2);
+    expect(log.some((l) => l.includes("/market_chart"))).toBe(true);
+    expect(data.aggregate).toHaveLength(3);
+    expect(data.aggregate.find((s) => s.sinceListing)).toBeDefined();
+    expect(data.aggregate.find((s) => s.points)).toBeDefined();
+  });
+
+  it("fetches every year a printed date without a year could be from", async () => {
+    const { log, cg, fields } = setup(10.01);
+    await gatherMarketData({ ...fields, datetimeText: "11-04 20:57", timezoneText: "UTC+3" }, {}, { coingecko: cg, venues: null, now: NOW });
+    // 2026 is inside the last 90 days; 2025 and 2024, and both years of the April reading, need ranges.
+    expect(log.filter((l) => l.includes("/ohlc/range")).length).toBe(5);
   });
 
   it("fetches hourly candles around an old printed date", async () => {

@@ -118,6 +118,10 @@ export interface Series {
   coverage: { from: number; to: number } | null;
   /** Human-readable name, e.g. "CoinGecko 1-hour candles". */
   label: string;
+  /** Price samples without a high or low (CoinGecko's 5-minute points): they say "when", not "never". */
+  points?: boolean;
+  /** Starts at the coin's first price on the source: the whole history the source has. */
+  sinceListing?: boolean;
 }
 
 export interface CoinAlternative {

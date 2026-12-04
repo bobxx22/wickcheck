@@ -6,7 +6,7 @@
 import { DAY, HOUR, latestAcross, MINUTE, type Band } from "../check/market";
 import { parseCard, type ParsedCard, type Printed } from "../check/parse";
 import { priceContext } from "../check/run";
-import { buildHypotheses, parseCardDatetime, parseTimezone } from "../check/time";
+import { cardTimeHypotheses } from "../check/time";
 import { EMPTY_MARKET, type CardFields, type CoinChoice, type MarketData, type Series } from "../check/types";
 import type { CoinGeckoClient, CoinRow } from "./coingecko";
 import { VENUE_NAME, venueFromPlatform, venueSymbol, type VenueClient, type VenueId } from "./venues";
@@ -62,9 +62,21 @@ export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | 
   if (sorted.length === 1) return pick(sorted[0]!, fits.length ? "only" : "ambiguous");
   if (fits.length === 1) return pick(fits[0]!, "price");
   if (fits.length === 0) return pick(sorted[0]!, "ambiguous");
-  const [a, b] = fits as [CoinRow, CoinRow];
-  if ((a.market_cap ?? 0) > 0 && (a.market_cap ?? 0) >= 10 * (b.market_cap ?? 0)) return pick(a, "market_cap");
-  return pick(a, "ambiguous");
+  const [a] = fits as [CoinRow];
+  return pick(a, fits.slice(1).every((b) => dominates(a, b)) ? "market_cap" : "ambiguous");
+}
+
+/**
+ * A coin is safely the one meant when it is ten times larger than the other by market cap, or by
+ * trading volume when the other has no market cap. A missing number is not a small one: new coins
+ * often show a market cap of 0.
+ */
+function dominates(a: CoinRow, b: CoinRow): boolean {
+  const known = (x: number | null | undefined): x is number => x != null && x > 0;
+  if (known(b.market_cap)) return known(a.market_cap) && a.market_cap >= 10 * b.market_cap;
+  if (b.total_volume === 0) return known(a.total_volume) || known(a.market_cap);
+  if (known(b.total_volume)) return known(a.total_volume) && a.total_volume >= 10 * b.total_volume;
+  return false;
 }
 
 async function resolveCoin(
@@ -152,12 +164,16 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
     for (const s of [pair?.last, pair?.mark]) if (s) venueSeries.push(s);
   };
 
-  // Round 3a: the whole history when a price is not in the last 90 days.
+  // Round 3a: the whole history when a price is not in the last 90 days, and the 5-minute prices
+  // after the last full hour when the exit is not in the candles (it may be from the last minutes).
   if (hourly && coin && deps.coingecko) {
     const exitEp = p.exit ? latestAcross([hourly], band(p.exit), pc, now) : null;
     const entryEp = p.entry ? latestAcross([hourly], band(p.entry), pc, exitEp?.end ?? now) : null;
     if ((p.exit && !exitEp) || (p.entry && !entryEp)) {
       tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.allHistory(coin.id)).then((s) => s && aggregate.push(s)));
+    }
+    if (p.exit && !exitEp) {
+      tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.recent5m(coin.id)).then((s) => s && s.candles.length > 0 && aggregate.push(s)));
     }
   }
 
@@ -189,11 +205,10 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
     }
   }
 
-  // Round 3c: candles around every reading of a printed date.
-  const parsed = parseCardDatetime(card.datetimeText);
-  if (parsed && (p.exit || p.entry)) {
-    const tz = parseTimezone(card.timezoneText) ?? parseTimezone(card.datetimeText, false);
-    const hyps = buildHypotheses(parsed, tz, opts.postSeenAt ?? now);
+  // Round 3c: candles around every reading of a printed date (every year it could be from).
+  const readings = cardTimeHypotheses(card.datetimeText, card.timezoneText, opts.postSeenAt ?? now, opts.postSeenAt != null);
+  if (readings && (p.exit || p.entry)) {
+    const hyps = readings.hyps;
     const spans = new Map<string, { from: number; to: number }>();
     for (const h of hyps) {
       const key = `${h.parts.year}-${h.parts.month}-${h.parts.day}`;
@@ -206,7 +221,8 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
       if (coin && deps.coingecko && hourly?.coverage && span.from < hourly.coverage.from + HOUR) {
         tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, to + HOUR)).then((s) => s && aggregate.push(s)));
       }
-      if (venueId && deps.venues) {
+      // Venues keep minute history for about a year (BingX: 368 days); older spans would come back empty.
+      if (venueId && deps.venues && span.from > now - 400 * DAY) {
         tasks.push(safe(notes, venueName, () => deps.venues!.candles({ venue: venueId, symbol: vSymbol!, interval: "1m", from: span.from, to })).then(addVenue));
       }
     }

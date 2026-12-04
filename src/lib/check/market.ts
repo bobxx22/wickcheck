@@ -28,12 +28,17 @@ export interface Tol {
  */
 const AGG_MIN: Tol = { inner: 0.01, outer: 0.025 };
 const AGG_CAP: Tol = { inner: 0.03, outer: 0.06 };
+/**
+ * Day and multi-day candles hide which hour was wild, so they get the widest hourly band: a perp's
+ * wick in a crash hour can sit several percent past the cross-venue price.
+ */
+const AGG_COARSE: Tol = { inner: 0.02, outer: 0.06 };
 /** A venue's own candles for the same contract: only display rounding and last-versus-mark differences. */
 const VENUE: Tol = { inner: 0.0005, outer: 0.005 };
 
 export function toleranceFor(series: Series, c: Candle): Tol {
   if (series.source !== "coingecko") return VENUE;
-  if (series.resolutionMs >= DAY) return AGG_MIN;
+  if (series.resolutionMs >= DAY) return AGG_COARSE;
   const range = c.l > 0 ? (c.h - c.l) / c.l : 0;
   return {
     inner: Math.min(AGG_CAP.inner, Math.max(AGG_MIN.inner, 0.5 * range)),
@@ -178,17 +183,26 @@ export interface WindowResult {
   candle: Candle | null;
 }
 
+const RANK: Record<Exclude<WindowStatus, "no_data">, number> = { match: 2, near: 1, miss: 0 };
+
 /**
  * Was the price on the market inside [from, to]? Uses the finest series that fully covers the
- * window. A window without candles inside covered data falls back to the previous candle's close
- * (no trades means the last price stood still).
+ * window. Every candle is graded with its own band and the best grade wins. A window without
+ * candles inside covered data falls back to the previous candle's close (no trades means the last
+ * price stood still). Point samples are not used: between two samples the price is unknown.
  */
 export function inWindow(seriesList: Series[], band: Band, ctx: PriceContext, from: number, to: number): WindowResult {
-  const usable = seriesList.filter((s) => covers(s, from, to)).sort((a, b) => a.resolutionMs - b.resolutionMs);
+  const usable = seriesList.filter((s) => !s.points && covers(s, from, to)).sort((a, b) => a.resolutionMs - b.resolutionMs);
   if (usable.length === 0) return { status: "no_data", distance: Infinity, series: null, candle: null };
   const finest = usable[0]!.resolutionMs;
-  let best: WindowResult = { status: "miss", distance: Infinity, series: null, candle: null };
-  let bestTol: Tol = AGG_MIN;
+  let best: WindowResult | null = null;
+  const consider = (s: Series, c: Candle, tolCandle: Candle) => {
+    const d = distance(band, c, ctx.factor(s, c.t));
+    const status = d <= tolOf(s, tolCandle, ctx, "inner") ? "match" : d <= tolOf(s, tolCandle, ctx, "outer") ? "near" : "miss";
+    if (!best || RANK[status] > RANK[best.status as keyof typeof RANK] || (RANK[status] === RANK[best.status as keyof typeof RANK] && d < best.distance)) {
+      best = { status, distance: d, series: s, candle: c };
+    }
+  };
   // Same-resolution series (a venue's last and mark) are compared together; coarser ones are not needed.
   for (const s of usable.filter((x) => x.resolutionMs === finest)) {
     let found = false;
@@ -200,29 +214,17 @@ export function inWindow(seriesList: Series[], band: Band, ctx: PriceContext, fr
       }
       if (c.t >= to) break;
       found = true;
-      const d = distance(band, c, ctx.factor(s, c.t));
-      if (d < best.distance) {
-        best = { status: "miss", distance: d, series: s, candle: c };
-        bestTol = { inner: tolOf(s, c, ctx, "inner"), outer: tolOf(s, c, ctx, "outer") };
-      }
+      consider(s, c, c);
     }
-    if (!found && prev && prev.c != null) {
-      const point = { t: prev.t, h: prev.c, l: prev.c };
-      const d = distance(band, point, ctx.factor(s, prev.t));
-      if (d < best.distance) {
-        best = { status: "miss", distance: d, series: s, candle: point };
-        bestTol = { inner: tolOf(s, prev, ctx, "inner"), outer: tolOf(s, prev, ctx, "outer") };
-      }
-    }
+    if (!found && prev && prev.c != null) consider(s, { t: prev.t, h: prev.c, l: prev.c }, prev);
   }
-  if (!best.series) return { status: "no_data", distance: Infinity, series: null, candle: null };
-  best.status = best.distance <= bestTol.inner ? "match" : best.distance <= bestTol.outer ? "near" : "miss";
-  return best;
+  return best ?? { status: "no_data", distance: Infinity, series: null, candle: null };
 }
 
 /**
  * Did the price go past `level` strictly inside (from, to)? Charitable: a candle counts only if it
- * crossed by more than the inner tolerance, and candles cut by the window edges are ignored.
+ * crossed by more than the tolerance (inner, or outer for a contradiction), and candles cut by the
+ * window edges are ignored.
  */
 export function crossedInside(
   seriesList: Series[],
@@ -231,9 +233,10 @@ export function crossedInside(
   ctx: PriceContext,
   from: number,
   to: number,
+  kind: keyof Tol = "inner",
 ): { crossed: boolean; at: Candle | null; series: Series | null; covered: boolean } {
   // Up to "now" the latest candle may still be forming: two hours of lag are accepted.
-  const usable = seriesList.filter((s) => covers(s, from, to, 2 * HOUR)).sort((a, b) => a.resolutionMs - b.resolutionMs);
+  const usable = seriesList.filter((s) => !s.points && covers(s, from, to, 2 * HOUR)).sort((a, b) => a.resolutionMs - b.resolutionMs);
   // Liquidation runs on the mark price, so a venue's mark series is the best witness.
   const pick =
     usable.find((s) => s.kind === "mark") ?? usable.find((s) => s.kind === "last") ?? usable.find((s) => s.kind === "aggregate");
@@ -242,7 +245,7 @@ export function crossedInside(
     if (c.t < from) continue;
     if (c.t + pick.resolutionMs > to) break;
     const f = ctx.factor(pick, c.t);
-    const tol = tolOf(pick, c, ctx, "inner");
+    const tol = tolOf(pick, c, ctx, kind);
     const lvl = level * f;
     if (direction === "below" ? c.l * (1 + tol) < lvl : c.h * (1 - tol) > lvl) {
       return { crossed: true, at: c, series: pick, covered: true };

@@ -71,7 +71,10 @@ describe("an undated card", () => {
 
 describe("a price the coin never had", () => {
   const fake = { ...LONG, exitPrice: "20.00", pnlPercent: "+1000.00%" };
-  const fourDay = series({ bars: path([5, 7, 12, 8, 6, 9]), start: NOW - 400 * DAY, res: 4 * DAY, label: "CoinGecko 4-day candles", coverage: { from: NOW - 400 * DAY, to: NOW } });
+  const fourDay = {
+    ...series({ bars: path([5, 7, 12, 8, 6, 9]), start: NOW - 400 * DAY, res: 4 * DAY, label: "CoinGecko 4-day candles", coverage: { from: NOW - 400 * DAY, to: NOW } }),
+    sinceListing: true,
+  };
 
   it("is a mismatch when the whole history was checked", () => {
     const r = runChecks(fake, market([cgHourly(MIDS), fourDay]), { now: NOW });
@@ -164,6 +167,70 @@ describe("a dated card", () => {
   });
 });
 
+describe("doubts that keep a missing price from being called impossible", () => {
+  // 9.80 is 8.6% above anything the coin ever traded at (9.027): beyond even the widest band.
+  const nine = card({ symbol: "TSTUSDT", side: "long", leverage: "10x", entryPrice: "9.00", exitPrice: "9.80", pnlPercent: "+88.89%", positionStatus: "open" });
+  const listed = (daysAgo: number) => ({
+    // Multi-day candles end at the last full candle, days before now.
+    ...series({ bars: [[8, 9.03]], start: NOW - daysAgo * DAY, res: daysAgo * DAY, label: "CoinGecko candles since listing", coverage: { from: NOW - daysAgo * DAY, to: NOW - 2 * DAY } }),
+    sinceListing: true,
+  });
+
+  it("allows for the minutes after the latest candle", () => {
+    const lagging = cgHourly(repeat(9, 2160), NOW - 50 * MINUTE);
+    const r = runChecks(nine, market([lagging, listed(800)]), { now: NOW });
+    expect(check(r, "exit_history").status).toBe("inconclusive");
+    expect(check(r, "exit_history").summary).toMatch(/could have reached it since/);
+  });
+
+  it("still fails when the data reaches now", () => {
+    const r = runChecks(nine, market([cgHourly(repeat(9, 2160)), listed(800)]), { now: NOW });
+    expect(check(r, "exit_history").status).toBe("fail");
+  });
+
+  it("allows for trading before a young coin was listed", () => {
+    const far = { ...nine, exitPrice: "12.00", pnlPercent: "+333.33%" };
+    const young = runChecks(far, market([cgHourly(repeat(9, 2160)), listed(100)]), { now: NOW });
+    expect(check(young, "exit_history").status).toBe("inconclusive");
+    expect(check(young, "exit_history").summary).toMatch(/before a listing/);
+    const old = runChecks(far, market([cgHourly(repeat(9, 2160)), listed(800)]), { now: NOW });
+    expect(check(old, "exit_history").status).toBe("fail");
+  });
+});
+
+describe("a card from an earlier year", () => {
+  // The XMR card again, but shared on 2025-11-04 and checked in December 2026.
+  const from = Date.UTC(2025, 10, 3, 12);
+  const bars: [number, number][] = Array.from({ length: 48 }, () => [600, 601]);
+  bars[(Date.UTC(2025, 10, 4, 17) - from) / HOUR] = [632, 634];
+  const old = series({ bars, start: from, res: HOUR, label: "CoinGecko 1-hour candles from 2025-11-03T12h" });
+  const xmr = card({
+    platform: "BingX",
+    symbol: "XMRUSDT",
+    side: "short",
+    leverage: "50X",
+    entryPrice: "644.33",
+    exitPrice: "633.50",
+    exitPriceLabel: "last",
+    pnlPercent: "+84.04%",
+    positionStatus: "open",
+    datetimeText: "11-04 20:57",
+  });
+
+  it("is matched in the year it is from", () => {
+    const r = runChecks(xmr, market([cgHourly(repeat(600, 2160)), old]), { now: NOW });
+    const pt = check(r, "printed_time");
+    expect(pt.status).toBe("pass");
+    expect(pt.summary).toContain("read as 2025");
+    expect(r.verdict).not.toBe("mismatch");
+  });
+
+  it("is not a contradiction when an app may print the opening time", () => {
+    const r = runChecks({ ...xmr, platform: "SomeApp", datetimeText: "2026-11-05 20:57" }, market([cgHourly(repeat(600, 2160))]), { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
+  });
+});
+
 describe("liquidation", () => {
   it("is a mismatch when an open position is already past its liquidation price", () => {
     const r = runChecks(card({ ...LONG, exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
@@ -171,23 +238,35 @@ describe("liquidation", () => {
     expect(r.verdict).toBe("mismatch");
   });
 
-  // entry at 100, a dip to 96.5-97.5, then 103: an isolated 50x long (liquidation about 98) dies on the way.
-  const mids = [...repeat(100, 50), ...repeat(101, 3), 97, ...repeat(101, 3), ...repeat(103, 3)];
+  // entry at 100, a dip to about 94, then 103: a 50x long (liquidation about 98) dies on the way.
+  const mids = [...repeat(100, 50), ...repeat(101, 3), 94, ...repeat(101, 3), ...repeat(103, 3)];
   const agg = cgHourly(mids);
   const entryTime = NOW - (mids.length - 50) * HOUR;
   const exitTime = NOW - HOUR;
   const fifty = card({ symbol: "TSTUSDT", side: "long", leverage: "50x", entryPrice: "100.00", exitPrice: "103.00", pnlPercent: "+150.00%", positionStatus: "open" });
 
-  it("fails an isolated position that would not have survived", () => {
-    const r = runChecks({ ...fifty, marginMode: "isolated" }, market([agg]), { now: NOW, entryTime, exitTime });
+  it("fails an isolated position whose own liquidation price was crossed", () => {
+    const r = runChecks({ ...fifty, marginMode: "isolated", liquidationPrice: "98.00" }, market([agg]), { now: NOW, entryTime, exitTime });
     expect(check(r, "liq_path").status).toBe("fail");
     expect(r.verdict).toBe("mismatch");
   });
 
-  it("only warns when the margin mode is unknown", () => {
-    const r = runChecks(fifty, market([agg]), { now: NOW, entryTime, exitTime });
+  it("only warns on the approximate formula, which ignores margin added later", () => {
+    const r = runChecks({ ...fifty, marginMode: "isolated" }, market([agg]), { now: NOW, entryTime, exitTime });
     expect(check(r, "liq_path").status).toBe("warn");
     expect(r.verdict).toBe("no_contradictions");
+  });
+
+  it("only warns when the margin mode is unknown", () => {
+    const r = runChecks({ ...fifty, liquidationPrice: "98.00" }, market([agg]), { now: NOW, entryTime, exitTime });
+    expect(check(r, "liq_path").status).toBe("warn");
+    expect(r.verdict).toBe("no_contradictions");
+  });
+
+  it("only warns when the cross is within the grey zone", () => {
+    const shallow = cgHourly([...repeat(100, 50), ...repeat(101, 3), 97, ...repeat(101, 3), ...repeat(103, 3)]);
+    const r = runChecks({ ...fifty, marginMode: "isolated", liquidationPrice: "98.00" }, market([shallow]), { now: NOW, entryTime, exitTime });
+    expect(check(r, "liq_path").status).toBe("warn");
   });
 
   it("notes when the market later went past a live card's liquidation price", () => {
