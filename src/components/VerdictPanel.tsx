@@ -1,0 +1,39 @@
+import { CircleCheck, CircleExclamationPoint, CircleQuestionMark } from "lucide-react";
+
+import type { CheckReport } from "@/lib/check/types";
+import { VERDICT_STYLE } from "@/lib/client/format";
+
+const ICON = { mismatch: CircleExclamationPoint, no_contradictions: CircleCheck, not_enough_data: CircleQuestionMark };
+
+/** One large verdict, why, and the limit of the check right under it. */
+export function VerdictPanel({ report }: { report: CheckReport }) {
+  const style = VERDICT_STYLE[report.verdict];
+  const Icon = ICON[report.verdict];
+  // A pass lists every check that agreed: the first few say enough.
+  const reasons = report.verdict === "no_contradictions" ? report.reasons.slice(0, 3) : report.reasons;
+  return (
+    <section className="panel overflow-hidden" aria-live="polite">
+      <div className={`h-1 ${style.line}`} />
+      <div className="p-5 sm:p-6">
+        <div className={`mb-2 inline-flex items-center gap-1.5 rounded border border-current/25 px-2 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] ${style.color} ${style.tint}`}>
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          {style.tag}
+        </div>
+        <h2 className={`text-[24px] font-semibold leading-[1.12] tracking-[-0.03em] sm:text-[32px] ${style.color}`}>{report.verdictLabel}</h2>
+        {reasons.length > 0 && (
+          <ul className="mt-3 space-y-1.5 text-[14px] leading-[1.45] text-ink-2">
+            {reasons.map((r, i) => (
+              <li key={i} className="flex items-start gap-2">
+                <span className="mt-0.5 select-none text-muted" aria-hidden="true">
+                  –
+                </span>
+                <span>{r}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="inset mt-4 px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-ink-2">{report.disclaimer}</p>
+      </div>
+    </section>
+  );
+}

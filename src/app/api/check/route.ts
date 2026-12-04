@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 
 import { checkCard, CheckRequestSchema } from "@/lib/server/check-card";
+import { clientKey, RateLimiter } from "@/lib/server/limits";
 
+// Bybit refuses requests from US addresses: vercel.json runs the functions in Frankfurt.
 export const runtime = "nodejs";
-// Bybit refuses requests from US addresses, so the function runs in Frankfurt.
-export const preferredRegion = "fra1";
 export const maxDuration = 20;
 
+/** Every edit of a field checks again, so the limit is generous; it only stops a flood. */
+const perClient = new RateLimiter(240, 3_600_000);
+
 export async function POST(request: Request) {
+  if (!perClient.take(clientKey(request), Date.now())) {
+    return NextResponse.json({ error: "Too many checks from your network in the last hour. Try again later." }, { status: 429 });
+  }
   let body: unknown;
   try {
     body = await request.json();
