@@ -230,6 +230,24 @@ describe("VenueClient", () => {
     expect(calls).toBe(4); // asked again, not served from the cache
   });
 
+  it("does not keep an answer whose mark-price half failed", async () => {
+    let calls = 0;
+    const client = new VenueClient({
+      clock: () => NOW,
+      cache: new MemoryCache(() => NOW),
+      fetch: fakeFetch((url) => {
+        calls++;
+        return url.pathname.includes("mark") ? { code: 100410, msg: "rate limited" } : { code: 0, data: [{ open: "1", close: "1", high: "1", low: "1", openTime: from }] };
+      }),
+    });
+    const req = { venue: "bingx" as const, symbol: "XMR-USDT", interval: "1m" as const, from, to: NOW };
+    const first = await client.candles(req);
+    expect(first.last).not.toBeNull();
+    expect(first.mark).toBeNull();
+    await client.candles(req);
+    expect(calls).toBe(4);
+  });
+
   it("does not call a history whole when a later page failed", async () => {
     let page = 0;
     const client = new VenueClient({

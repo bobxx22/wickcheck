@@ -20,7 +20,11 @@ export const Extraction = z.object({
   exit_price: z.string().describe("The other price on the card (mark, last, current, close or exit price), exactly as printed"),
   exit_price_label: z.enum(["mark", "last", "current", "close", "index", "other", "not_shown"]).describe("What the card calls that second price"),
   pnl_percent: z.string().describe("PnL / ROI / ROE percent exactly as printed, with its sign and percent sign"),
-  pnl_amount: z.string().describe("PnL amount in currency exactly as printed, with its sign, without the currency"),
+  pnl_amount: z
+    .string()
+    .describe(
+      "The PnL amount that goes with pnl_percent (for an open position, the unrealized PnL), exactly as printed, with its sign, without the currency. Never the realized PnL of an open position.",
+    ),
   pnl_currency: z.string().describe("Currency of the PnL amount as printed, e.g. USDT"),
   position_size: z.string().describe("Position size / amount exactly as printed"),
   margin: z.string().describe("Margin exactly as printed"),

@@ -62,6 +62,18 @@ describe("parseCardDatetime", () => {
     expect(parseCardDatetime("2024-11-04 ~ 2024-11-05 09:12")).toBeNull();
   });
 
+  it("reads local afternoon markers, and both halves of the day after a word it does not know", () => {
+    expect(parseCardDatetime("03/12/2026 5:47:20 p. m.")!.candidates[0]).toMatchObject({ month: 12, day: 3, hour: 17, minute: 47 });
+    expect(parseCardDatetime("12-03 05:47:20 CH")!.candidates[0]).toMatchObject({ hour: 17 });
+    expect(parseCardDatetime("12-03 05:47:20 SA")!.candidates[0]).toMatchObject({ hour: 5 });
+    expect(parseCardDatetime("03.12.2026 5:47 nachm.")!.candidates[0]).toMatchObject({ hour: 17 });
+    expect(parseCardDatetime("12-03 5:47 ب.ظ")!.candidates[0]).toMatchObject({ hour: 17 });
+    expect(parseCardDatetime("12-03 ‏05:47 ‏م")!.candidates[0]).toMatchObject({ hour: 17 });
+    expect(parseCardDatetime("12-03 05:47 em")!.candidates.map((c) => c.hour)).toEqual([5, 5, 17, 17]);
+    expect(parseCardDatetime("2026-11-04 08:30 Nov")!.candidates.map((c) => c.hour)).toEqual([8]);
+    expect(parseCardDatetime("2026-11-04 20:57 VISA")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
+  });
+
   it("does not treat a bare clock as a date", () => {
     expect(parseCardDatetime("21:47")).toBeNull();
     expect(parseCardDatetime("")).toBeNull();
@@ -84,6 +96,31 @@ describe("parseTimezone", () => {
     expect(parseTimezone("2026-11-23 15:41", false)).toBeNull();
     expect(parseTimezone("2026-11-23 15:41 UTC+8", false)).toBe(480);
     expect(parseTimezone("UTC+8 2026-11-23 15:41", false)).toBe(480);
+  });
+
+  it.each([
+    ["UTC+5.5", 330],
+    ["GMT+9.5", 570],
+    ["UTC+5h30", 330],
+    ["UTC+5,5", 330],
+    ["UTC-3.5", -210],
+    ["UTC+5.75", 345],
+    ["UTC+5.45", 345],
+    ["UTC+10.5", 630],
+    ["UTC+6.5", 390],
+    ["+5.5", 330],
+    ["UTC+0800", 480],
+    ["UTC-0", 0],
+  ] as const)("reads half-hour zones written as decimal hours: %s", (text, minutes) => {
+    expect(parseTimezone(text)).toBe(minutes);
+  });
+
+  it("does not read a zone it cannot place as the whole hour", () => {
+    expect(parseTimezone("UTC+5.7")).toBeNull();
+    expect(parseTimezone("UTC+5:15")).toBeNull();
+    expect(parseTimezone("UTC+15")).toBeNull();
+    expect(parseTimezone("12-03 17:47:20 GMT+5.5", false)).toBe(330);
+    expect(parseCardDatetime("12-03 17:47:20 GMT+5.5")!.candidates[0]).toMatchObject({ month: 12, day: 3, hour: 17, minute: 47 });
   });
 
   it("does not read the day of a date before the name as an offset", () => {

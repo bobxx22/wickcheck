@@ -22,11 +22,15 @@ const MONTH_RE =
 const monthIndex = (name: string) => MONTHS.indexOf(name.slice(0, 3)) + 1;
 
 const DASHES = /[‐‑‒–—−➖﹘]/g;
-const PM = new Set(["PM", "P.M.", "P.M", "PM.", "下午", "午後", "오후"]);
-const MERIDIEM = "(A\\.?M\\.?|P\\.?M\\.?|上午|下午|午前|午後|오전|오후)";
+/** Afternoon markers, compared without spaces: English, CJK, Vietnamese, Malay, Turkish, German, Arabic, Persian. */
+const PM = new Set(["PM", "P.M.", "P.M", "PM.", "下午", "午後", "오후", "CH", "PTG", "ÖS", "NACHM.", "NACHM", "م", "ب.ظ"]);
+/** Used with the "u" flag. Markers written in letters must be whole words ("VISA 20:57" has none). */
+const MERIDIEM =
+  "((?<!\\p{L})(?:A\\.?\\s?M\\.?|P\\.?\\s?M\\.?|SA|CH|PG|PTG|ÖÖ|ÖS|VORM\\.?|NACHM\\.?|ص|م|ق\\.ظ|ب\\.ظ)(?!\\p{L})|上午|下午|午前|午後|오전|오후)";
 
 function prep(text: string): string {
-  return text.normalize("NFKC").toUpperCase().replace(/[   ]/g, " ").replace(DASHES, "-");
+  // Format characters (right-to-left marks around Arabic times, zero-width spaces) carry no text.
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "").toUpperCase().replace(/[   ]/g, " ").replace(DASHES, "-");
 }
 
 function validDate(y: number, m: number, d: number): boolean {
@@ -42,8 +46,8 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   if (!text) return null;
   let s = prep(text)
     .replace(/(\d)T(\d)/, "$1 $2")
-    // A zone is not the time of day: drop "(UTC+08:00)", "GMT-3" and bare "+08:00" before looking for the clock.
-    .replace(/\(?\s*(?:UTC|GMT)\s*(?:[+-]\s*\d{1,2}(?:[:.]?\d{2})?)?\s*\)?/g, " ")
+    // A zone is not the time of day: drop "(UTC+08:00)", "GMT-3", "GMT+5.5" and bare "+08:00" before looking for the clock.
+    .replace(/\(?\s*(?:UTC|GMT)\s*(?:[+-]\s*\d{1,2}(?:[:.,H]\d{1,2}|\d{2})?)?\s*\)?/g, " ")
     .replace(BARE_OFFSET, " ")
     .trim();
   // Two full dates (a range) cannot be told apart.
@@ -52,7 +56,9 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   let hour: number | null = null;
   let minute: number | null = null;
   let second: number | null = null;
-  const tm = new RegExp(`(?:${MERIDIEM}\\s*)?(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d+)?\\s*(?:${MERIDIEM})?`).exec(s);
+  /** The afternoon reading of a 12-hour clock followed by a word this reader does not know. */
+  let otherHour: number | null = null;
+  const tm = new RegExp(`(?:${MERIDIEM}\\s*)?(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d+)?\\s*(?:${MERIDIEM})?`, "u").exec(s);
   if (tm) {
     hour = Number(tm[2]);
     minute = Number(tm[3]);
@@ -61,6 +67,11 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
     if (marker) {
       if (hour > 12) return null;
       hour = (hour % 12) + (PM.has(marker.replace(/\s/g, "")) ? 12 : 0);
+    } else if (hour >= 1 && hour <= 12) {
+      // A word right after the clock may be a meridiem not known here (Swedish "5:47 em"): the
+      // afternoon is read as well, so an unknown marker never rules a card out.
+      const word = /^\s*(\p{L}[\p{L}.]{0,6})(?!\p{L})/u.exec(s.slice(tm.index + tm[0].length));
+      if (word && !new RegExp(`^${MONTH_RE}`).test(word[1]!)) otherHour = hour === 12 ? 0 : hour + 12;
     }
     if (hour > 23 || minute > 59 || (second ?? 0) > 59) return null;
     s = `${s.slice(0, tm.index)} ${s.slice(tm.index + tm[0].length)}`;
@@ -111,45 +122,61 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   }
   if (dates.length === 0) return null;
   const precision = second != null ? "second" : hour != null ? "minute" : "day";
+  const hours = otherHour != null ? [hour, otherHour] : [hour];
   return {
-    candidates: dates.map((d) => ({ year: d.y, month: d.m, day: d.d, hour, minute, second })),
+    candidates: hours.flatMap((h) => dates.map((d) => ({ year: d.y, month: d.m, day: d.d, hour: h, minute, second }))),
     precision,
   };
 }
 
 /**
- * "UTC+8", "GMT+03:00", "(UTC+08:00)", "UTC+5.30", "UTC" -> offset in minutes. Bare "+8" only when
- * allowBare. A zone that is printed but cannot be read gives null (every zone is tried), never 0.
+ * The hours and minutes after a sign: "8", "08:00", "0800", "5:30", "5.30", "5h30", and hours with a
+ * decimal fraction, "5.5" or "9,5". Minutes and a fraction are both tried and only a real offset is
+ * kept; a reading that is not one, or two that disagree, give null.
+ */
+const OFFSET = "([+-])(\\d{1,2})(?:([:.,H])(\\d{1,2})|(\\d{2}))?(?!\\d|[:.,H]\\d)";
+
+function readOffset(m: RegExpExecArray | null): number | null {
+  if (!m) return null;
+  const [, sign, hours, sep, sepDigits, plainDigits] = m;
+  const h = Number(hours);
+  const digits = sepDigits ?? plainDigits;
+  const readings = new Set<number>();
+  if (digits == null) readings.add(h * 60);
+  else {
+    if (digits.length === 2) readings.add(h * 60 + Number(digits));
+    if (sep === "." || sep === ",") readings.add(h * 60 + Math.round(Number(`0.${digits}`) * 60));
+  }
+  const real = [...readings].map((v) => (sign === "-" && v !== 0 ? -v : v)).filter((v) => ALL_OFFSETS.includes(v));
+  return real.length === 1 ? real[0]! : null;
+}
+
+/**
+ * "UTC+8", "GMT+03:00", "(UTC+08:00)", "UTC+5.30", "UTC+5.5", "UTC" -> offset in minutes. Bare "+8"
+ * only when allowBare. A zone that is printed but cannot be read gives null (every zone is tried),
+ * never 0 and never the whole hour of a "+5.7".
  */
 export function parseTimezone(text: string | null | undefined, allowBare = true): number | null {
   if (!text) return null;
   const s = prep(text);
   const named = /(UTC|GMT)\s*(.*)$/.exec(s);
-  const offset = /^([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)/;
-  const read = (m: RegExpExecArray | null) => {
-    if (!m) return null;
-    const h = Number(m[2]);
-    const mm = Number(m[3] ?? 0);
-    if (h > 14 || mm > 59) return null;
-    return (m[1] === "-" ? -1 : 1) * (h * 60 + mm);
-  };
   if (named) {
     // The offset may follow the name after punctuation ("UTC/GMT+8", "UTC (+8)", "UTC: +8") or come
     // before it ("+8 UTC", "Beijing +8 (UTC)").
-    const rest = named[2]!.replace(/^[\s:/(\[,;]*(?:(?:UTC|GMT)\s*)?/, "");
-    const after = read(offset.exec(rest));
-    if (after != null) return after;
+    const rest = named[2]!.replace(/^[\s:/(\[,;]*(?:(?:UTC|GMT)\s*)?/, "").replace(/^([+-])\s+/, "$1");
+    if (/^[+-]\d/.test(rest)) return readOffset(new RegExp(`^${OFFSET}`).exec(rest));
     // The sign must start a word and touch its digits: "+8 UTC", not the "-04" of "2026-11-04 UTC".
-    const before = /(?:^|[\s(\[])([+-])(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)\s*[(\[]?\s*$/.exec(s.slice(0, named.index));
-    if (before) return read(before);
+    const before = new RegExp(`(?:^|[\\s(\\[])${OFFSET}\\s*[(\\[]?\\s*$`).exec(s.slice(0, named.index));
+    if (before) return readOffset(before);
     // "UTC", "(UTC)", "UTC, 2026-11-23", "UTC 2026-11-23": plain UTC. Anything else after the name
     // ("UTC+abc", "UTC8") cannot be read, and an unread zone is not UTC.
     if (rest === "" || /^[)\]]/.test(rest) || /^\d{4}/.test(rest)) return 0;
     return null;
   }
   if (!allowBare) return null;
-  const bare = /([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)/.exec(s);
-  return read(bare);
+  const bare = /([+-])\s*(\d)/.exec(s);
+  if (!bare) return null;
+  return readOffset(new RegExp(`^${OFFSET}`).exec(s.slice(bare.index).replace(/^([+-])\s+/, "$1")));
 }
 
 /** The zone of a bare offset written in the date text ("+08:00 2026-11-04 20:57"). */

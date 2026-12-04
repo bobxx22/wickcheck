@@ -113,6 +113,8 @@ export interface CandlePair {
   mark: Series | null;
   /** Both series were read to the start of the request or of the venue's history. */
   complete?: boolean;
+  /** One of the two requests failed (an error, or an error code inside an answer). */
+  failed?: boolean;
 }
 
 export class VenueClient {
@@ -141,10 +143,10 @@ export class VenueClient {
       async () => {
         if (req.venue === "phoenix") return this.phoenix(req);
         const [last, mark] = await Promise.all([this.one(req, "last"), this.one(req, "mark")]);
-        return { last: last?.series ?? null, mark: mark?.series ?? null, complete: !!last?.complete && !!mark?.complete };
+        return { last: last?.series ?? null, mark: mark?.series ?? null, complete: !!last?.complete && !!mark?.complete, failed: last == null || mark == null };
       },
-      // An answer without the traded price is not kept: a failed half would hide its wicks for hours.
-      (v) => v.last != null || (req.venue === "phoenix" && v.mark != null),
+      // A failed half is not kept: it would hide its wicks, or the mark price, for hours.
+      (v) => (req.venue === "phoenix" ? v.last != null || v.mark != null : v.last != null && !v.failed),
     );
   }
 

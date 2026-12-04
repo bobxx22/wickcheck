@@ -22,6 +22,7 @@ Rules:
 - Copy each value exactly as printed: same digits, sign, decimal and thousands separators, percent sign. Do not round, convert, recalculate or correct anything, even when the numbers look inconsistent with each other. Inconsistent numbers are exactly what the reader of your output needs to see.
 - A text field that is not printed on the image is an empty string "", and a choice field that is not printed is "not_shown". Never fill a field from general knowledge or by inference from other fields. The platform is the brand that is printed (logo or text); if no brand is printed, platform is "" even when the layout looks familiar.
 - The clock in a phone's status bar is not a date on the card: never put it into datetime_text.
+- An open position can show both unrealized and realized PnL. pnl_amount and pnl_percent are the unrealized ones, shown together with the ROI. The realized PnL of an open position (fees, funding and partial closes so far) goes into no field.
 - Do not put names, nicknames, user IDs, referral or invite codes, or QR-code contents into any field.
 - Labels may be in any language. Russian examples: Лонг = long, Шорт = short, Кросс = cross, Изолированная = isolated, Цена входа / Ср. цена открытия = entry price, Цена маркировки / Маркировка = mark price, Текущая цена = current price, Цена ликв. = liquidation price, Нереализованный PnL / Нереализованная П/У = unrealized PnL.
 - If the image is not a trading position or PnL card, set is_pnl_card to false, every text field to "" and every choice field to "not_shown".`;

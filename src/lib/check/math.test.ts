@@ -9,7 +9,7 @@ import type { CardFields } from "./types";
 const sample = (i: number) => SAMPLE_CARDS[i]!.fields;
 const run = (fields: CardFields) => {
   const p = parseCard(fields);
-  return { math: checkMath(p, fields.platform), amount: checkPnlAmount(p), size: checkSizeMargin(p) };
+  return { math: checkMath(p, fields.platform), amount: checkPnlAmount(p, fields.platform), size: checkSizeMargin(p) };
 };
 
 describe("the nine genuine cards", () => {
@@ -179,6 +179,54 @@ describe("the amount check does not accuse what fees or units explain", () => {
     // A misread side would flip the sign the move implies: with no printed sign, sizes only.
     expect(run({ ...loss, pnlAmount: "+40.00" }).amount.status).toBe("pass");
     expect(run({ ...loss, pnlPercent: "-20.00%", pnlAmount: "+40.00" }).amount.status).toBe("fail");
+  });
+
+  it("does not count a gap within the fees on a small result, whichever way it goes", () => {
+    // 20x on 10,000: round-trip fees are about 10; the percent is gross and the amount net, or the reverse.
+    const small = card({ platform: "Bitget", symbol: "BTCUSDT", side: "long", leverage: "20x", marginMode: "isolated", entryPrice: "60,000.0", exitPrice: "60,072.0", exitPriceLabel: "close", margin: "500.00", positionSize: "10,000.00", pnlPercent: "+2.40%", pnlAmount: "+2.00", pnlCurrency: "USDT", positionStatus: "closed" });
+    expect(run(small).amount.status).toBe("warn");
+    expect(run({ ...small, pnlAmount: "+0.50" }).amount.status).toBe("warn");
+    expect(run({ ...small, pnlPercent: "+0.40%", pnlAmount: "+12.00" }).amount.status).not.toBe("fail");
+    // Beyond the fees and the funding a closed trade can have received, an inflated amount still fails.
+    expect(run({ ...small, pnlAmount: "+120.00" }).amount.status).toBe("inconclusive");
+    expect(run({ ...small, pnlAmount: "+1,200.00" }).amount.status).toBe("fail");
+  });
+
+  it("does not count funding on a closed trade that one figure includes and the other does not", () => {
+    // 10x short on 10,000: +2% gross (+200), and 450 of funding paid over a month.
+    const held = card({ platform: "OKX", symbol: "ETHUSDT", side: "short", leverage: "10x", marginMode: "isolated", entryPrice: "3,000.00", exitPrice: "2,940.00", exitPriceLabel: "close", margin: "1,000.00", positionSize: "10,000.00", pnlCurrency: "USDT", positionStatus: "closed" });
+    const grossPctNetAmount = run({ ...held, pnlPercent: "+20.00%", pnlAmount: "-260.00" }).amount;
+    expect(grossPctNetAmount.status).toBe("inconclusive");
+    expect(grossPctNetAmount.summary).toMatch(/closed trade/);
+    expect(run({ ...held, pnlPercent: "-26.00%", pnlAmount: "+200.00" }).amount.status).toBe("warn");
+    expect(run({ ...held, pnlPercent: "+20.00%", pnlAmount: "+2,000.00" }).amount.status).toBe("fail");
+  });
+
+  it("does not count an amount that may be the realized PnL of a live position", () => {
+    // Bybit shows Unrealized P&L +60.00 (+20.00%) and Realized P&L -18.00 (fees and funding).
+    const live = card({ platform: "Bybit", symbol: "ETHUSDT", side: "long", leverage: "10x", marginMode: "isolated", entryPrice: "3,000.00", exitPrice: "3,060.00", exitPriceLabel: "mark", positionSize: "1.00", margin: "300.00", liquidationPrice: "2,715.00", pnlPercent: "+20.00%", pnlCurrency: "USDT", positionStatus: "open" });
+    expect(run({ ...live, pnlAmount: "+60.00" }).amount.status).toBe("pass");
+    expect(run({ ...live, pnlAmount: "-18.00" }).amount.status).toBe("warn");
+    expect(run({ ...live, pnlAmount: "+5.00" }).amount.status).toBe("warn");
+    expect(run({ ...live, pnlAmount: "+600.00" }).amount.status).toBe("fail");
+    expect(run({ ...live, pnlAmount: "-60.00" }).amount.status).toBe("fail");
+  });
+
+  it("leaves the percent to the arithmetic check when the amount matches the price move", () => {
+    // No exchange printed: +5.00% of a 10,000 account margin, +500.00 on a 1,000 position margin.
+    const account = card({ symbol: "BTCUSDT", side: "long", leverage: "10x", entryPrice: "60,000.0", exitPrice: "63,000.0", exitPriceLabel: "mark", positionSize: "10,000.00", margin: "1,000.00", pnlPercent: "+5.00%", pnlAmount: "+500.00", pnlCurrency: "USDT", positionStatus: "open" });
+    const r = run(account);
+    expect(r.math.status).toBe("inconclusive");
+    expect(r.amount.status).toBe("warn");
+    expect(r.amount.summary).toMatch(/price move/);
+  });
+
+  it("only warns on an amount in another currency written before the number", () => {
+    const binance = card({ platform: "Binance", symbol: "BTCUSDT Perp", side: "long", leverage: "20x", entryPrice: "60,000.0", exitPrice: "63,000.0", positionSize: "10,000.00", margin: "500.00", pnlPercent: "+100.00%", positionStatus: "open" });
+    for (const pnlAmount of ["₹42,500.00", "¥3,600.00", "R$2,750.00", "₩725,000"]) {
+      expect(run({ ...binance, pnlAmount }).amount.status, pnlAmount).toBe("warn");
+    }
+    expect(run({ ...binance, pnlAmount: "$5,000.00" }).amount.status).toBe("fail");
   });
 
   it("does not fail an amount when the card shows no size to prove the margin is the initial one", () => {

@@ -206,7 +206,7 @@ function factorApart(aLo: number, aHi: number, bLo: number, bHi: number): number
   return bHi > 0 ? aLo / bHi : Infinity;
 }
 
-export function checkPnlAmount(p: ParsedCard): CheckResult {
+export function checkPnlAmount(p: ParsedCard, platform: string | null = null): CheckResult {
   const title = "PnL amount against margin or position size";
   const amount = p.amount;
   if (!amount) return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: no PnL amount on the card.", evidence: [] };
@@ -236,7 +236,30 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
     const marginIsInitial = sizeRatio(p)?.matches === true;
     const canFail = dollarContract && dollarAmount && plain && marginIsInitial;
     const scaleSuspects = [1e3, 1e4, 1e6, 1e8, ...(p.exit ? [p.exit.value] : [])];
-    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail, feeScale, scaleSuspects, signKnown });
+    // What the price move alone gives on this margin, before any costs. An amount that matches it
+    // leaves the percent as the odd figure, and the arithmetic check rules on the percent.
+    let gross: [number, number] | null = null;
+    if (p.leverage && p.side && p.entry && p.exit) {
+      const [gLo, gHi] = roiRange(p.side, p.leverage, p.entry, p.exit).map((v) => v / 100) as [number, number];
+      const g = [mLo * gLo, mLo * gHi, mHi * gLo, mHi * gHi];
+      gross = [Math.min(...g), Math.max(...g)];
+    }
+    const position = p.leverage ? p.margin.value * p.leverage : 0;
+    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", {
+      canFail,
+      feeScale,
+      scaleSuspects,
+      signKnown,
+      gross,
+      // Costs that grow with the holding time (funding on a closed trade, borrow fees on a live perp
+      // DEX position) can be in one figure and not the other, by any amount; a closed trade can also
+      // have received funding, up to about 6% of the position's value (as in the arithmetic check).
+      costsGrow: !p.isOpen ? "closed" : platform != null && PERP_DEX.test(platform) ? "dex" : null,
+      received: p.isOpen ? 0 : 0.06 * position,
+      // A live position can also show its realized PnL so far (fees and a month of funding, about 1%
+      // of its value): a smaller amount may be that column rather than the PnL of the percent.
+      realizedScale: p.isOpen ? 0.01 * position : 0,
+    });
   }
 
   if (p.size && p.entry && p.exit && p.side) {
@@ -274,58 +297,100 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
   return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: the card has no margin or position size to compare with.", evidence: [] };
 }
 
-function judgeAmount(
-  title: string,
-  amount: Printed,
-  eLo: number,
-  eHi: number,
-  formula: string,
-  what: string,
-  opts: { canFail: boolean; feeScale: number; scaleSuspects: number[]; signKnown: boolean },
-): CheckResult {
+interface AmountRules {
+  /** Only a plain dollar amount on a dollar contract whose size, margin and leverage agree can fail. */
+  canFail: boolean;
+  /** Round-trip trading fees on the position's value: one figure can include them and the other not. */
+  feeScale: number;
+  /** Factors that look like a unit (a thousand, the coin's price) rather than an edit. */
+  scaleSuspects: number[];
+  /** Both the percent and the amount print a sign. */
+  signKnown: boolean;
+  /** What the price move alone gives on the margin, before costs. */
+  gross?: [number, number] | null;
+  /** Costs that grow with time and can be in one figure and not the other. */
+  costsGrow?: "closed" | "dex" | null;
+  /** Funding a closed trade can have received, in the amount's currency. */
+  received?: number;
+  /** On a live position, an amount up to this may be the realized PnL so far. */
+  realizedScale?: number;
+}
+
+function judgeAmount(title: string, amount: Printed, eLo: number, eHi: number, formula: string, what: string, opts: AmountRules): CheckResult {
   const [aLo, aHi] = interval(amount);
   const evidence = [{ kind: "formula" as const, text: formula }];
   const expectedMid = (eLo + eHi) / 2;
   const slack = 0.03; // fees and the exchange's own rounding
+  const out = (status: CheckResult["status"], summary: string): CheckResult => ({ id: "pnl_amount", status, title, summary, evidence });
   if (eLo <= 0 && eHi >= 0) {
     // The expected amount is about zero (a tiny price move): only a loose comparison makes sense.
     const pad = slack * Math.max(Math.abs(eLo), Math.abs(eHi));
     const ok = aHi >= eLo - pad && aLo <= eHi + pad;
-    return ok
-      ? { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (about ${fmtSig(expectedMid)}).`, evidence }
-      : { id: "pnl_amount", status: "warn", title, summary: `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`, evidence };
+    return ok ? out("pass", `${amount.text} matches ${what} (about ${fmtSig(expectedMid)}).`) : out("warn", `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`);
   }
+
+  /**
+   * Why a clear disagreement may still come from a genuine card, or null. "warn" when the amount
+   * itself is consistent; "inconclusive" when the difference can only be explained, not checked.
+   */
+  const excuse = (): { status: "warn" | "inconclusive"; why: string } | null => {
+    const readings: [number, number][] = amount.signed ? [[aLo, aHi]] : [[aLo, aHi], [-aHi, -aLo]];
+    if (opts.gross) {
+      const [gLo, gHi] = opts.gross;
+      const pad = opts.feeScale + slack * Math.max(Math.abs(gLo), Math.abs(gHi));
+      if (readings.some(([lo, hi]) => hi >= gLo - pad && lo <= gHi + pad)) {
+        return {
+          status: "warn",
+          why: `It matches what the price move gives on this margin (${fmtSig((gLo + gHi) / 2)}), so the percent is the odd figure, and the arithmetic check rules on the percent.`,
+        };
+      }
+    }
+    if (opts.costsGrow) {
+      // An amount below what the percent or the price move give is never counted (costs have no
+      // limit); above both, only beyond the fees and the funding a closed trade can have received.
+      const top = Math.max(eHi, opts.gross?.[1] ?? -Infinity) + opts.feeScale + (opts.received ?? 0);
+      if (readings.some(([lo]) => lo <= top)) {
+        return {
+          status: "inconclusive",
+          why:
+            opts.costsGrow === "closed"
+              ? "Funding and fees on a closed trade can be counted in one figure and not the other, so it is not counted."
+              : "A perp DEX takes borrow fees from a live position, which can be counted in one figure and not the other, so it is not counted.",
+        };
+      }
+    }
+    // Realized PnL so far is small next to the PnL of a position worth sharing; an edit inflates.
+    const smaller = Math.max(Math.abs(aLo), Math.abs(aHi)) < Math.min(Math.abs(eLo), Math.abs(eHi));
+    if (opts.realizedScale && smaller && Math.abs(amount.value) <= opts.realizedScale) {
+      return { status: "warn", why: "An amount this small may be the realized PnL so far (fees and funding), not the PnL the percent belongs to." };
+    }
+    return null;
+  };
+
   // A loss shown only in red has no sign: then only the size of the amount is compared.
   if (opts.signKnown && Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
     const clear = opts.canFail && Math.abs(amount.value) > opts.feeScale && Math.abs(expectedMid) > opts.feeScale;
-    return clear
-      ? { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence }
-      : {
-          id: "pnl_amount",
-          status: "warn",
-          title,
-          summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}. Fees can flip the sign of a small result.`,
-          evidence,
-        };
+    const shown = `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}`;
+    if (!clear) return out("warn", `${shown}. Fees can flip the sign of a small result.`);
+    const ex = excuse();
+    return ex ? out(ex.status, `${shown}. ${ex.why}`) : out("fail", `${shown}: the signs differ.`);
   }
   const absA = [Math.abs(aLo), Math.abs(aHi)].sort((x, y) => x - y) as [number, number];
   const absE = [Math.abs(eLo), Math.abs(eHi)].sort((x, y) => x - y) as [number, number];
   const f = factorApart(absA[0], absA[1], absE[0] * (1 - slack), absE[1] * (1 + slack));
-  if (f <= 1) return { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (${fmtSig(expectedMid)}).`, evidence };
+  if (f <= 1) return out("pass", `${amount.text} matches ${what} (${fmtSig(expectedMid)}).`);
+  const away = `${amount.text} is ${f.toFixed(1)}x away from ${what} (${fmtSig(expectedMid)}).`;
   // A gap of about a thousand, ten thousand, or the coin's price looks like a unit, not an edit.
   const unitLike = opts.scaleSuspects.some((k) => k > 1 && Math.abs(Math.log(f / k)) < Math.log(1.15));
   if (f <= 5 || !opts.canFail || unitLike) {
-    return {
-      id: "pnl_amount",
-      status: "warn",
-      title,
-      summary:
-        `${amount.text} is ${f.toFixed(1)}x away from ${what} (${fmtSig(expectedMid)}). ` +
-        (opts.canFail ? "Some exchanges count margin differently." : "Some exchanges print the size in contracts, and closed results are net of fees."),
-      evidence,
-    };
+    return out("warn", `${away} ${opts.canFail ? "Some exchanges count margin differently." : "Some exchanges print the size in contracts, and closed results are net of fees."}`);
   }
-  return { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)} (${f.toFixed(0)}x apart).`, evidence };
+  // A small result is many times off its own fees: one figure can include them and the other not.
+  const gap = Math.max(0, absA[0] - absE[1], absE[0] - absA[1]);
+  if (gap <= opts.feeScale) return out("warn", `${away} The difference is within the trading fees, which one figure can include and the other not.`);
+  const ex = excuse();
+  if (ex) return out(ex.status, `${away} ${ex.why}`);
+  return out("fail", `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)} (${f.toFixed(0)}x apart).`);
 }
 
 /** Size ÷ margin in every reading of the size (quote currency, or coins at entry or exit price). */

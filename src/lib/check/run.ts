@@ -20,7 +20,7 @@ import {
   type WindowStatus,
 } from "./market";
 import { alternateReading, fmtPct, fmtSig, parseCard, type ParsedCard, type ParsedSymbol, type Printed } from "./parse";
-import { cardTimeHypotheses, type TimeHypothesis } from "./time";
+import { cardTimeHypotheses, type DateParts, type TimeHypothesis } from "./time";
 import {
   VERDICT_LABEL,
   type CardFields,
@@ -197,8 +197,7 @@ function checkLiqOpen({ card, p }: Pick<Ctx, "card" | "p">): CheckResult {
   if (beyond > 0.005) {
     // On cross margin (and in hedge mode) the liquidation price belongs to the whole account and can
     // sit on the profit side of one position; liquidation runs on the mark price, which a last-price
-    // wick can leave behind; and a number typed in another format reads a thousand times off. Only
-    // an isolated position's mark price past its own level is a contradiction.
+    // wick can leave behind; and a number typed in another format reads a thousand times off.
     const isolated = card.marginMode === "isolated";
     const onMark = card.exitPriceLabel === "mark";
     const otherReading = [alternateReading(liq, p.decimalSep), alternateReading(exit, p.decimalSep)].some((alt, i) => {
@@ -207,19 +206,34 @@ function checkLiqOpen({ card, p }: Pick<Ctx, "card" | "p">): CheckResult {
       const x = i === 1 ? alt.value : exit.value;
       return (side === "long" ? (l - x) / l : (x - l) / l) <= 0.005;
     });
-    const contradiction = isolated && onMark && !otherReading;
+    // From the far edges of both prints, a full step each (a price can be cut off rather than rounded).
+    const pastEdges =
+      side === "long"
+        ? (liq.value - 2 * liq.halfStep - (exit.value + 2 * exit.halfStep)) / liq.value
+        : (exit.value - 2 * exit.halfStep - (liq.value + 2 * liq.halfStep)) / liq.value;
+    // Some exchanges liquidate a large position in stages and keep it open past its liquidation price
+    // for a while. What no genuine isolated position shows is a liquidation price on the profit side
+    // of its own entry: the side was changed.
+    const entry = p.entry;
+    const wrongSide =
+      entry != null && (side === "long" ? liq.value - liq.halfStep >= entry.value + entry.halfStep : liq.value + liq.halfStep <= entry.value - entry.halfStep);
+    const contradiction = isolated && onMark && !otherReading && pastEdges > 0.005 && wrongSide;
     return {
       id: "liq_open",
       status: contradiction ? "fail" : "warn",
       title,
       summary: contradiction
-        ? `The mark price ${exit.text} is already past the liquidation price ${liq.text}: an open isolated ${side} would have been closed.`
+        ? `The mark price ${exit.text} is past the liquidation price ${liq.text}, which is on the profit side of the entry ${entry!.text}: no open isolated ${side} looks like this.`
         : `The price ${exit.text} is past the liquidation price ${liq.text}. ` +
           (otherReading
             ? "Read with the other decimal separator, it is not: check those fields."
             : !isolated
               ? "On cross margin or in hedge mode that price belongs to the whole account, so it is not counted."
-              : "Liquidation follows the mark price, and this is not the mark price, so it is not counted."),
+              : !onMark
+                ? "Liquidation follows the mark price, and this is not the mark price, so it is not counted."
+                : pastEdges <= 0.005
+                  ? "Within the rounding of the printed prices, so it is not counted."
+                  : "Some exchanges liquidate large positions in stages and keep them open past the liquidation price for a while, so it is not counted."),
       evidence,
     };
   }
@@ -523,17 +537,21 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   };
 
   // The venue: either price series can show a match, but only the traded (last) price can rule a
-  // minute out, since a trade can wick past the mark. Before the venue listed the contract, the
-  // card cannot come from it.
+  // minute out, since a trade can wick past the mark. Before the venue's history starts, the card
+  // cannot come from it ("unlisted"), unless CoinGecko shows the price there (see judge).
   const venueLast = venue.filter((s) => s.kind === "last");
   const venueMark = venue.filter((s) => s.kind === "mark");
   const listedFrom = Math.min(...venueLast.filter((s) => s.sinceListing && s.coverage).map((s) => s.coverage!.from));
-  const venueStatus = (b: Band, h: TimeHypothesis, isExit: boolean): HypStatus => {
+  // A price the card calls the last or close price is a trade; any other may be the mark.
+  const tradedLabel = card.exitPriceLabel === "last" || card.exitPriceLabel === "close";
+  const venueStatus = (b: Band, h: TimeHypothesis, isExit: boolean): HypStatus | "unlisted" => {
     if (!venue.length) return "no_data";
-    if (Number.isFinite(listedFrom) && h.end <= listedFrom) return "miss";
+    if (Number.isFinite(listedFrom) && h.end <= listedFrom) return "unlisted";
     const last = statusIn(venueLast, b, h, isExit);
     const mark = statusIn(venueMark, b, h, isExit);
     for (const st of ["match", "before", "near", "coarse"] as const) if (last === st || mark === st) return st;
+    // Without the mark's candles, the traded price alone does not rule out a price that may be the mark.
+    if (last === "miss" && isExit && !tradedLabel && mark === "no_data") return "no_data";
     return last === "miss" ? "miss" : "no_data";
   };
   // The venue decides where it can; a day candle that holds the price leaves it to CoinGecko's hour.
@@ -541,7 +559,10 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
     const v = venueStatus(b, h, isExit);
     const a = statusIn(agg, b, h, isExit);
     let s: HypStatus;
-    if (v === "coarse") s = a === "match" ? "match" : "near";
+    // Before the venue's history: a relisted contract, or a history that restarts, can hide a genuine
+    // trade, so where CoinGecko holds the price (or the closed trade before), CoinGecko decides.
+    if (v === "unlisted") s = a === "miss" || a === "no_data" ? "miss" : a === "coarse" ? "near" : a;
+    else if (v === "coarse") s = a === "match" ? "match" : "near";
     else if (v !== "no_data") s = v;
     else s = a === "coarse" ? "near" : a;
     return { v, a, s };
@@ -634,6 +655,17 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   if (rows.some((r) => r.exit.v === "no_data" || (r.entry != null && r.entry.v === "no_data"))) {
     return result("inconclusive", `${missText}, but for some readings only CoinGecko's hourly range was available, and one exchange's wick can reach past it. Not counted.${tzNote}`);
   }
+  // A number typed in another format ("7,081" for 7.081) reads a thousand times off: if the other
+  // reading fits the printed time, the field is in doubt, not the card.
+  for (const [price, isExit] of [
+    [p.exit, true],
+    [p.entry, false],
+  ] as const) {
+    const alt = price ? alternateReading(price, p.decimalSep) : null;
+    if (alt && hyps.some((h) => ["match", "before", "near"].includes(judge(band(alt), h, isExit).s))) {
+      return result("inconclusive", `${missText}, but read with the other decimal separator (${price!.text} as ${fmtSig(alt.value)}) it fits: check that field.${tzNote}`);
+    }
+  }
   if (parsed.candidates.some((d) => d.year == null)) {
     const older = olderYearPossible(c, parsed.candidates, hyps, exitBand, entryBand);
     if (older !== false) {
@@ -651,13 +683,15 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
 }
 
 /**
- * A printed date without a year was read in the latest years. Could it be older? Within the time
+ * A printed date without a year was read at the minute in the latest years. Could it be another
+ * year? Every year not read in every zone is asked (zones do not all read the same years: near the
+ * date's anniversary, and between the years read from now and from the post time). Within the time
  * the card's exchange has daily candles, those decide (a year is possible when, on that month and
  * day, a day either side for the zones, the exit or the entry traded there). Before that, CoinGecko's
  * history since listing decides with its widest band. Returns the first possible year, false when
- * every older year is ruled out, null when there is no history to ask.
+ * every other year is ruled out, null when there is no history to ask.
  */
-function olderYearPossible(c: Ctx, dates: { year: number | null; month: number; day: number }[], hyps: TimeHypothesis[], exitBand: Band, entryBand: Band | null): number | null | false {
+function olderYearPossible(c: Ctx, dates: DateParts[], hyps: TimeHypothesis[], exitBand: Band, entryBand: Band | null): number | null | false {
   const venueFull = c.venue.filter((s) => s.sinceListing && s.kind === "last" && s.candles.length);
   const cgFull = c.agg.find((s) => s.sinceListing && s.candles.length) ?? null;
   if (!venueFull.length && !cgFull) return null;
@@ -672,10 +706,17 @@ function olderYearPossible(c: Ctx, dates: { year: number | null; month: number; 
       const outer = toleranceFor(s, candle).outer + c.pc.extraTol(s);
       return [exitBand, entryBand].some((b) => b != null && distance(b, candle, c.pc.factor(s, candle.t)) <= outer);
     });
+  const zones = [...new Set(hyps.map((h) => h.offsetMinutes))];
   for (const d of dates.filter((x) => x.year == null)) {
-    const tried = hyps.filter((h) => h.parts.month === d.month && h.parts.day === d.day).map((h) => h.parts.year!);
-    const oldestTried = tried.length ? Math.min(...tried) : new Date(c.opts.now).getUTCFullYear() + 1;
-    for (let y = oldestTried - 1; y >= firstYear; y--) {
+    const same = hyps.filter((h) => h.parts.month === d.month && h.parts.day === d.day && h.parts.hour === d.hour && h.parts.minute === d.minute);
+    // A year is settled in a zone when it was read at the minute there, or when that reading would
+    // lie in the future.
+    const settled = (y: number, off: number) =>
+      same.some((h) => h.offsetMinutes === off && h.parts.year === y) ||
+      Date.UTC(y, d.month - 1, d.day, d.hour ?? 0, d.minute ?? 0, d.second ?? 0) - off * MINUTE > c.opts.now + 5 * MINUTE;
+    const top = Math.max(new Date(c.opts.now).getUTCFullYear(), ...same.map((h) => h.parts.year!));
+    for (let y = top; y >= firstYear; y--) {
+      if (zones.every((off) => settled(y, off))) continue;
       const day = Date.UTC(y, d.month - 1, d.day);
       if (Number.isNaN(day) || new Date(day).getUTCDate() !== d.day) continue;
       const from = day - DAY - 14 * HOUR;
@@ -851,7 +892,7 @@ export function runChecks(card: CardFields, data: MarketData, opts: CheckOptions
   const agg = data.aggregate;
   const c: Ctx = { card, p, data, opts, pc: priceContext(data, p.symbol?.quote ?? null), venue, agg, all: [...venue, ...agg] };
 
-  const checks: CheckResult[] = [checkMath(p, card.platform), checkPnlAmount(p), checkSizeMargin(p), checkLiqOpen(c), checkCoin(c)];
+  const checks: CheckResult[] = [checkMath(p, card.platform), checkPnlAmount(p, card.platform), checkSizeMargin(p), checkLiqOpen(c), checkCoin(c)];
   const history = checkExitHistory(c);
   checks.push(history.result);
   const entry = checkEntryBeforeExit(c, history.exitLatest);

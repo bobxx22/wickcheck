@@ -194,6 +194,92 @@ describe("a dated card", () => {
     const r = runChecks({ ...xmr, datetimeText: "2026-11-05 20:57" }, market([agreeingAgg], { venue: data.venue }), { now: NOW });
     expect(check(r, "printed_time").status).toBe("inconclusive");
   });
+
+  it("does not accuse a price typed in another number format", () => {
+    // "633,500" is 633500 on a card with decimal dots; read as 633.500 it fits 17:57Z (20:57 at UTC+3).
+    const r = runChecks({ ...xmr, exitPrice: "633,500", datetimeText: "2026-11-04 20:57", timezoneText: "UTC+3" }, data, { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
+    expect(check(r, "printed_time").summary).toMatch(/other decimal separator/);
+    expect(r.verdict).not.toBe("mismatch");
+  });
+
+  it("does not rule out a price the card calls the mark on traded prices alone", () => {
+    // Only BingX's last-price candles answered: a mark price is not ruled out by them.
+    const r = runChecks({ ...xmr, exitPriceLabel: "mark", datetimeText: "2026-11-05 20:57" }, data, { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
+    // A last price is.
+    expect(check(runChecks({ ...xmr, datetimeText: "2026-11-05 20:57" }, data, { now: NOW }), "printed_time").status).toBe("fail");
+  });
+});
+
+describe("a BingX card from before the exchange's history starts", () => {
+  // BingX's daily history restarts on 2025-09-01 (a relisted contract); the card is from July 2024.
+  const relisted = Date.UTC(2025, 8, 1);
+  const bingxDaily = {
+    ...series({ bars: Array.from({ length: Math.ceil((NOW - relisted) / DAY) }, () => [600, 601] as [number, number]), start: relisted, res: DAY, source: "bingx", label: "BingX XMR-USDT daily last price since listing" }),
+    sinceListing: true,
+  };
+  // CoinGecko: 600 around the printed time, and the exit price two days before it.
+  const from = Date.UTC(2024, 6, 3);
+  const bars: [number, number][] = Array.from({ length: 9 * 24 }, () => [600, 601]);
+  bars[(Date.UTC(2024, 6, 8, 10) - from) / HOUR] = [633, 634];
+  const cgJuly = series({ bars, start: from, res: HOUR, label: "CoinGecko 1-hour candles from 2024-07-03" });
+  const data = market([cgHourly(repeat(600, 2160)), cgJuly], { venue: { id: "bingx", symbol: "XMR-USDT", series: [bingxDaily] } });
+  const closed = card({
+    platform: "BingX",
+    symbol: "XMRUSDT",
+    side: "short",
+    leverage: "50X",
+    entryPrice: "644.33",
+    exitPrice: "633.50",
+    exitPriceLabel: "close",
+    pnlPercent: "+84.04%",
+    positionStatus: "closed",
+    datetimeText: "2024-07-10 15:30",
+    timezoneText: "UTC+8",
+  });
+
+  it("lets CoinGecko decide: a closed trade shared two days after it closed", () => {
+    const r = runChecks(closed, data, { now: NOW });
+    expect(check(r, "printed_time").status).toBe("pass");
+    expect(r.verdict).not.toBe("mismatch");
+  });
+
+  it("still rules out a live price that CoinGecko does not show at that time either", () => {
+    const live = { ...closed, exitPriceLabel: "last" as const, positionStatus: "open" as const };
+    expect(check(runChecks(live, data, { now: NOW }), "printed_time").status).toBe("fail");
+  });
+});
+
+describe("a BingX card from three years ago, checked on its anniversary", () => {
+  // Shared 2023-12-24 22:00 UTC (08:00 on Dec 25 at UTC+10), checked 2026-12-25 00:30 UTC: the zones
+  // from UTC+8 east read 2026, 2025 and 2024, the others 2025, 2024 and 2023.
+  const now = Date.UTC(2026, 11, 25, 0, 30);
+  const listed = Date.UTC(2023, 11, 1);
+  const days = Math.ceil((now - listed) / DAY);
+  const sharedDay = (Date.UTC(2023, 11, 24) - listed) / DAY;
+  const daily = {
+    ...series({
+      bars: Array.from({ length: days }, (_, i) => (i === sharedDay ? [0.79, 1.01] : [30, 40]) as [number, number]),
+      start: listed,
+      res: DAY,
+      source: "bingx",
+      label: "BingX ANV-USDT daily last price since listing",
+    }),
+    sinceListing: true,
+  };
+  const cgSince = {
+    ...series({ bars: Array.from({ length: Math.ceil(days / 4) }, () => [30, 40] as [number, number]), start: listed, res: 4 * DAY, label: "CoinGecko 4-day candles since listing" }),
+    sinceListing: true,
+  };
+  const anv = card({ platform: "BingX", symbol: "ANVUSDT", side: "long", leverage: "10X", entryPrice: "0.8000", exitPrice: "1.0020", exitPriceLabel: "last", pnlPercent: "+252.50%", positionStatus: "open", datetimeText: "12-25 08:00" });
+
+  it("asks the exchange's history about the year some zones did not read", () => {
+    const data = market([cgHourly(repeat(35, 2160), now), cgSince], { venue: { id: "bingx", symbol: "ANV-USDT", series: [daily] } });
+    const pt = check(runChecks(anv, data, { now }), "printed_time");
+    expect(pt.status).toBe("inconclusive");
+    expect(pt.summary).toMatch(/prices fit 2023/);
+  });
 });
 
 describe("doubts that keep a missing price from being called impossible", () => {
@@ -321,10 +407,25 @@ describe("a card from an earlier year", () => {
 });
 
 describe("liquidation", () => {
-  it("is a mismatch when an open isolated position is already past its liquidation price", () => {
-    const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
+  it("is a mismatch when an open isolated position's liquidation price is on the profit side of its entry", () => {
+    // A long (entry 10.00, liquidation 9.10, mark 11.00) relabelled as a short.
+    const r = runChecks(card({ ...LONG, side: "short", marginMode: "isolated", liquidationPrice: "9.10", pnlPercent: "-100.00%" }), EMPTY_MARKET, { now: NOW });
     expect(check(r, "liq_open").status).toBe("fail");
     expect(r.verdict).toBe("mismatch");
+  });
+
+  it("only warns when the mark is past a liquidation price on the losing side: liquidation can run in stages", () => {
+    const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
+    expect(check(r, "liq_open").status).toBe("warn");
+    expect(check(r, "liq_open").summary).toMatch(/in stages/);
+  });
+
+  it("does not count a gap within the rounding of the two prints", () => {
+    // One tick apart on a coarse grid: 0.0149 can stand for 0.01495, and 0.0150 for 0.01495 cut off.
+    const tick = card({ ...LONG, side: "short", entryPrice: "0.0150", exitPrice: "0.0150", liquidationPrice: "0.0149", marginMode: "isolated", pnlPercent: "0.00%" });
+    const r = check(runChecks(tick, EMPTY_MARKET, { now: NOW }), "liq_open");
+    expect(r.status).toBe("warn");
+    expect(r.summary).toMatch(/rounding/);
   });
 
   it("only warns when the card shows the last price: liquidation follows the mark", () => {

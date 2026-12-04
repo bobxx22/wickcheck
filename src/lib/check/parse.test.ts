@@ -93,6 +93,16 @@ describe("parsePrinted", () => {
   });
 });
 
+describe("a currency before the number", () => {
+  it.each(["₹42,500.00", "€455.12", "¥3,600.00", "R$2,750.00", "₩725,000", "NT$900", "≈€455"])("%s is a foreign unit", (raw) => {
+    expect(parsePrinted(raw)!.foreignUnit).toBe(true);
+  });
+
+  it.each(["$500", "US$500", "+$1,234.56", "-500.00 USDT", "≈$12.5", "₮100", "(USD 50)"])("%s is in dollars", (raw) => {
+    expect(parsePrinted(raw)!.foreignUnit).toBe(false);
+  });
+});
+
 describe("inferDecimalSeparator", () => {
   it.each([
     [["59,631.5"], "."],

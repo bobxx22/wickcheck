@@ -161,7 +161,9 @@ export function parsePrinted(raw: string | null | undefined, cardSep: "." | "," 
     halfStep *= factor;
     decimals = Math.max(0, decimals - Math.log10(factor));
   }
-  const foreignUnit = rest.replace(/[xX×]/g, "").length > 0;
+  // A currency other than the dollar can also come first: "₹42,500.00", "€455", "R$2,750", "NT$900".
+  const leading = /\p{Sc}/u.test(before.replace(DOLLAR_UNIT, "")) || /[A-Z]\$/i.test(before.replace(/US\$/gi, ""));
+  const foreignUnit = leading || rest.replace(/[xX×]/g, "").length > 0;
   if (negative) value = -value;
   return { text: raw.trim(), value, decimals, halfStep, signed, foreignUnit };
 }
