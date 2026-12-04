@@ -16,6 +16,23 @@ const FEES = {
   closed: { absPp: 0.5, rel: 0.03, belowPerLev: 0.3, abovePerLev: 0.1 },
 } as const;
 
+interface Allowance {
+  absPp: number;
+  rel: number;
+  belowPerLev: number;
+  abovePerLev: number;
+}
+
+/**
+ * Costs that grow with the holding time: funding on a closed trade (weeks at 0.01-0.03% per 8 h
+ * reach 3% of the position's value, and a short can receive about half that), and a perp DEX's
+ * borrow fees on a live position. Inside this band the percent is neither confirmed nor accused.
+ */
+const GREY = {
+  open: { absPp: 0.5, rel: 0.03, belowPerLev: 1.0, abovePerLev: 0 },
+  closed: { absPp: 0.5, rel: 0.03, belowPerLev: 3.0, abovePerLev: 1.5 },
+} as const;
+
 /** ROI in percent over the whole rounding interval of entry and exit: [min, max]. */
 export function roiRange(side: Side, lev: number, entry: Printed, exit: Printed, inverse = false): [number, number] {
   const [eLo, eHi] = interval(entry);
@@ -81,49 +98,61 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
     };
   }
 
-  const allowance = p.isOpen ? FEES.open : FEES.closed;
   const candidates = [roiRange(side, lev, entry, exit)];
   if (p.symbol?.quote === "USD") candidates.push(roiRange(side, lev, entry, exit, true));
+  // Without a printed sign, a loss shown only in red reads as a gain: either sign is compared.
   const [pLo, pHi] = interval(pct);
-  let bestGap = Infinity;
-  let window: [number, number] = [0, 0];
-  for (const [lo, hi] of candidates) {
-    const mid = (lo + hi) / 2;
-    const below = allowance.absPp + allowance.rel * Math.abs(mid) + allowance.belowPerLev * lev;
-    const above = allowance.absPp + allowance.rel * Math.abs(mid) + allowance.abovePerLev * lev;
-    const wLo = lo - below;
-    const wHi = hi + above;
-    const gap = pHi < wLo ? wLo - pHi : pLo > wHi ? pLo - wHi : 0;
-    if (gap < bestGap) {
-      bestGap = gap;
-      window = [wLo, wHi];
+  const printed: [number, number][] = pct.signed ? [[pLo, pHi]] : [[pLo, pHi], [-pHi, -pLo]];
+  const fit = (a: Allowance) => {
+    let best = { gap: Infinity, window: [0, 0] as [number, number] };
+    for (const [lo, hi] of candidates) {
+      const mid = (lo + hi) / 2;
+      const wLo = lo - (a.absPp + a.rel * Math.abs(mid) + a.belowPerLev * lev);
+      const wHi = hi + (a.absPp + a.rel * Math.abs(mid) + a.abovePerLev * lev);
+      for (const [qLo, qHi] of printed) {
+        const gap = qHi < wLo ? wLo - qHi : qLo > wHi ? qLo - wHi : 0;
+        if (gap < best.gap) best = { gap, window: [wLo, wHi] };
+      }
     }
-  }
+    return best;
+  };
+  const strict = fit(p.isOpen ? FEES.open : FEES.closed);
   const evidence = [
     { kind: "formula" as const, text: formula },
     {
       kind: "note" as const,
       text:
-        `Accepted ${signed(window[0])}% to ${signed(window[1])}%: rounding of the printed prices, 0.5 pp and 3% for how exchanges round ROI` +
+        `Accepted ${signed(strict.window[0])}% to ${signed(strict.window[1])}%: rounding of the printed prices, 0.5 pp and 3% for how exchanges round ROI` +
         (p.isOpen ? ", and fees already taken from a live position." : ", and the fees and funding of a closed trade."),
     },
   ];
-  if (bestGap === 0) {
+  const made = `a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} makes ${signed(point)}%`;
+  if (strict.gap === 0) {
+    return { id: "math", status: "pass", title, summary: `${pct.text} matches a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} (${signed(point)}%).`, evidence };
+  }
+  if (fit(p.isOpen ? GREY.open : GREY.closed).gap === 0) {
     return {
       id: "math",
-      status: "pass",
+      status: "inconclusive",
       title,
-      summary: `${pct.text} matches a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} (${signed(point)}%).`,
+      summary:
+        `The card shows ${pct.text}; ${made}. ` +
+        (p.isOpen
+          ? "The difference fits the opening and borrow fees a perp DEX takes from a live position, so it is not counted."
+          : "The difference fits the funding of a long hold, so it is not counted."),
       evidence,
     };
   }
-  return {
-    id: "math",
-    status: "fail",
-    title,
-    summary: `The card shows ${pct.text}, but a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} makes ${signed(point)}%.`,
-    evidence,
-  };
+  if (!platform && Math.sign(pct.value) === Math.sign(point) && Math.abs(pct.value) < Math.abs(point)) {
+    return {
+      id: "math",
+      status: "inconclusive",
+      title,
+      summary: `The card shows ${pct.text}; ${made}. Apps that divide PnL by the whole account's margin print a smaller percent like this, and the card shows no exchange, so it is not counted.`,
+      evidence,
+    };
+  }
+  return { id: "math", status: "fail", title, summary: `The card shows ${pct.text}, but ${made}.`, evidence };
 }
 
 /** Ratio test with rounding: how far apart two intervals are, as a factor (1 = touching). */
@@ -149,7 +178,16 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
     const formula = `${p.margin.text} × ${p.pct.text} = ${fmtSig(expected)}`;
     // Round-trip fees on the position's value: below this, opposite signs are just fees on a tiny move.
     const feeScale = p.leverage ? p.margin.value * p.leverage * 0.003 : 0;
-    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail: true, feeScale });
+    // Only a plain dollar amount on a dollar-margined contract can contradict margin × ROI. Coin
+    // amounts, USD values of coin margins, unknown units, and a Margin column that includes margin
+    // added later (size ÷ margin then disagrees with the leverage) only warn.
+    const dollarContract = p.symbol?.quote === "USDT" || p.symbol?.quote === "USDC";
+    const dollarAmount = !p.pnlCurrency || /^(?:USDT|USDC|USD|US\$|\$)$/i.test(p.pnlCurrency.trim());
+    const plain = !amount.foreignUnit && !p.margin.foreignUnit && !p.pct.foreignUnit;
+    const marginIsInitial = !p.size || !p.leverage || sizeRatio(p)!.matches;
+    const canFail = dollarContract && dollarAmount && plain && marginIsInitial;
+    const scaleSuspects = [1e3, 1e4, 1e6, 1e8, ...(p.exit ? [p.exit.value] : [])];
+    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail, feeScale, scaleSuspects });
   }
 
   if (p.size && p.entry && p.exit && p.side) {
@@ -177,7 +215,11 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
     const mid = (best.range[0] + best.range[1]) / 2;
     // Sizes can be printed in contracts (0.01 BTC each on some exchanges) and closed results are net
     // of fees, so this reading only ever warns.
-    return judgeAmount(title, amount, best.range[0], best.range[1], `${best.label} = ${fmtSig(mid)}`, "position size × price move", { canFail: false, feeScale: 0 });
+    return judgeAmount(title, amount, best.range[0], best.range[1], `${best.label} = ${fmtSig(mid)}`, "position size × price move", {
+      canFail: false,
+      feeScale: 0,
+      scaleSuspects: [],
+    });
   }
   return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: the card has no margin or position size to compare with.", evidence: [] };
 }
@@ -189,7 +231,7 @@ function judgeAmount(
   eHi: number,
   formula: string,
   what: string,
-  opts: { canFail: boolean; feeScale: number },
+  opts: { canFail: boolean; feeScale: number; scaleSuspects: number[] },
 ): CheckResult {
   const [aLo, aHi] = interval(amount);
   const evidence = [{ kind: "formula" as const, text: formula }];
@@ -203,7 +245,8 @@ function judgeAmount(
       ? { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (about ${fmtSig(expectedMid)}).`, evidence }
       : { id: "pnl_amount", status: "warn", title, summary: `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`, evidence };
   }
-  if (Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
+  // A loss shown only in red has no sign: then only the size of the amount is compared.
+  if (amount.signed && Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
     const clear = opts.canFail && Math.abs(amount.value) > opts.feeScale && Math.abs(expectedMid) > opts.feeScale;
     return clear
       ? { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence }
@@ -219,7 +262,9 @@ function judgeAmount(
   const absE = [Math.abs(eLo), Math.abs(eHi)].sort((x, y) => x - y) as [number, number];
   const f = factorApart(absA[0], absA[1], absE[0] * (1 - slack), absE[1] * (1 + slack));
   if (f <= 1) return { id: "pnl_amount", status: "pass", title, summary: `${amount.text} matches ${what} (${fmtSig(expectedMid)}).`, evidence };
-  if (f <= 5 || !opts.canFail) {
+  // A gap of about a thousand, ten thousand, or the coin's price looks like a unit, not an edit.
+  const unitLike = opts.scaleSuspects.some((k) => k > 1 && Math.abs(Math.log(f / k)) < Math.log(1.15));
+  if (f <= 5 || !opts.canFail || unitLike) {
     return {
       id: "pnl_amount",
       status: "warn",
@@ -233,21 +278,28 @@ function judgeAmount(
   return { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)} (${f.toFixed(0)}x apart).`, evidence };
 }
 
-export function checkSizeMargin(p: ParsedCard): CheckResult {
-  const title = "Position size against margin and leverage";
-  if (!p.size || !p.margin || !p.leverage) {
-    return { id: "size_margin", status: "skipped", title, summary: "Not checked: needs size, margin and leverage on the card.", evidence: [] };
-  }
+/** Size ÷ margin in every reading of the size (quote currency, or coins at entry or exit price). */
+function sizeRatio(p: ParsedCard): { label: string; value: number; matches: boolean } | null {
+  if (!p.size || !p.margin || !p.leverage) return null;
   const ratios = [{ label: `${p.size.text} ÷ ${p.margin.text}`, value: p.size.value / p.margin.value }];
   for (const price of [p.entry, p.exit]) {
     if (price) ratios.push({ label: `${p.size.text} × ${price.text} ÷ ${p.margin.text}`, value: (p.size.value * price.value) / p.margin.value });
   }
   const lev = p.leverage;
   const best = ratios.reduce((a, b) => (Math.abs(Math.log(b.value / lev)) < Math.abs(Math.log(a.value / lev)) ? b : a));
-  const rel = Math.abs(best.value / lev - 1);
   const rounding = p.size.halfStep / p.size.value + p.margin.halfStep / p.margin.value;
+  return { ...best, matches: Math.abs(best.value / lev - 1) <= 0.03 + rounding };
+}
+
+export function checkSizeMargin(p: ParsedCard): CheckResult {
+  const title = "Position size against margin and leverage";
+  const best = sizeRatio(p);
+  if (!best || !p.leverage) {
+    return { id: "size_margin", status: "skipped", title, summary: "Not checked: needs size, margin and leverage on the card.", evidence: [] };
+  }
+  const lev = p.leverage;
   const evidence = [{ kind: "formula" as const, text: `${best.label} = ${best.value.toFixed(2)} (card: ${fmtSig(lev)}x)` }];
-  if (rel <= 0.03 + rounding) {
+  if (best.matches) {
     return { id: "size_margin", status: "pass", title, summary: `Size ÷ margin = ${best.value.toFixed(2)}, as ${fmtSig(lev)}x leverage implies.`, evidence };
   }
   return {

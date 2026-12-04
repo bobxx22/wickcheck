@@ -1,7 +1,8 @@
 /**
  * Fetches the candles one card needs, in three rounds: which coin (and the venue's recent hours),
- * CoinGecko's last 90 days, then only what the card calls for (older history, minute candles at
- * the end of the latest episode, candles around a printed date).
+ * CoinGecko's last 90 days, then only what the card calls for (older history, the venue's whole
+ * daily history, minute candles at the end of the latest episode, candles around a printed date).
+ * The whole gathering has a time budget; a source that is too slow is left out with a note.
  */
 import { DAY, HOUR, latestAcross, MINUTE, type Band } from "../check/market";
 import { parseCard, type ParsedCard, type Printed } from "../check/parse";
@@ -9,12 +10,14 @@ import { priceContext } from "../check/run";
 import { cardTimeHypotheses } from "../check/time";
 import { EMPTY_MARKET, type CardFields, type CoinChoice, type MarketData, type Series } from "../check/types";
 import type { CoinGeckoClient, CoinRow } from "./coingecko";
-import { VENUE_NAME, venueFromPlatform, venueSymbol, type VenueClient, type VenueId } from "./venues";
+import { VENUE_NAME, venueContract, venueFromPlatform, type CandlePair, type VenueClient, type VenueContract, type VenueId } from "./venues";
 
 export interface GatherDeps {
   coingecko: CoinGeckoClient | null;
   venues: VenueClient | null;
   now: number;
+  /** Wall-clock budget for the whole gathering, in ms (the route itself has 20 s). */
+  budgetMs?: number;
 }
 
 export interface GatherOptions {
@@ -25,17 +28,17 @@ export interface GatherOptions {
 
 /** How far back a venue's hourly candles are fetched by default (one call on every venue). */
 const VENUE_RECENT = 41 * DAY;
-
-async function safe<T>(notes: string[], what: string, fn: () => Promise<T>): Promise<T | null> {
-  try {
-    return await fn();
-  } catch (err) {
-    notes.push(`${what} did not answer (${err instanceof Error ? err.message : "error"}).`);
-    return null;
-  }
-}
+const DEFAULT_BUDGET_MS = 12_000;
 
 const band = (x: Printed): Band => ({ lo: x.value - x.halfStep, hi: x.value + x.halfStep });
+
+/** The card's prices fit the coin's all-time range (generously: a perp can wick past it). */
+export function plausibleFor(r: CoinRow, cardPrices: number[]): boolean {
+  if (!cardPrices.length) return true;
+  if (r.ath != null && r.atl != null && r.ath > 0) return cardPrices.every((x) => x >= r.atl! * 0.5 && x <= r.ath! * 1.5);
+  if (r.current_price != null && r.current_price > 0) return cardPrices.every((x) => x / r.current_price! < 20 && r.current_price! / x < 20);
+  return false;
+}
 
 /**
  * Pick the coin for a ticker. A coin is plausible when the card's prices lie inside its all-time
@@ -43,14 +46,8 @@ const band = (x: Printed): Band => ({ lo: x.value - x.halfStep, hi: x.value + x.
  */
 export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | null {
   if (!rows.length) return null;
-  const plausible = (r: CoinRow) => {
-    if (!cardPrices.length) return true;
-    if (r.ath != null && r.atl != null && r.ath > 0) return cardPrices.every((x) => x >= r.atl! * 0.5 && x <= r.ath! * 1.5);
-    if (r.current_price != null && r.current_price > 0) return cardPrices.every((x) => x / r.current_price! < 20 && r.current_price! / x < 20);
-    return false;
-  };
   const sorted = [...rows].sort((a, b) => (b.market_cap ?? 0) - (a.market_cap ?? 0));
-  const alternatives = sorted.slice(0, 8).map((r) => ({ id: r.id, name: r.name, price: r.current_price, marketCap: r.market_cap, plausible: plausible(r) }));
+  const alternatives = sorted.slice(0, 8).map((r) => ({ id: r.id, name: r.name, price: r.current_price, marketCap: r.market_cap, plausible: plausibleFor(r, cardPrices) }));
   const pick = (r: CoinRow, confidence: CoinChoice["confidence"]): CoinChoice => ({
     id: r.id,
     name: r.name,
@@ -58,12 +55,17 @@ export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | 
     confidence,
     alternatives,
   });
-  const fits = sorted.filter(plausible);
+  const fits = sorted.filter((r) => plausibleFor(r, cardPrices));
   if (sorted.length === 1) return pick(sorted[0]!, fits.length ? "only" : "ambiguous");
   if (fits.length === 1) return pick(fits[0]!, "price");
   if (fits.length === 0) return pick(sorted[0]!, "ambiguous");
   const [a] = fits as [CoinRow];
-  return pick(a, fits.slice(1).every((b) => dominates(a, b)) ? "market_cap" : "ambiguous");
+  if (!fits.slice(1).every((b) => dominates(a, b))) return pick(a, "ambiguous");
+  // The large coin wins only if the card's prices are within its own range: a smaller coin whose
+  // range does hold them (ABC Game at 2.6 against ABC Protocol, never above 2.0) means "ask".
+  const inRange = (r: CoinRow) => r.ath != null && r.atl != null && cardPrices.every((x) => x >= r.atl! * 0.94 && x <= r.ath! * 1.06);
+  if (!inRange(a) && fits.slice(1).some(inRange)) return pick(a, "ambiguous");
+  return pick(a, "market_cap");
 }
 
 /**
@@ -79,39 +81,48 @@ function dominates(a: CoinRow, b: CoinRow): boolean {
   return false;
 }
 
+/** A coin chosen by id (the user's pick, the venue's own id) is checked at the printed multiplier, then x1000 and x1e6. */
+function multiplierFor(r: CoinRow, prices: number[], printed: number): number | null {
+  for (const m of [printed, printed * 1e3, printed * 1e6]) if (plausibleFor(r, prices.map((x) => x / m))) return m;
+  return null;
+}
+
 async function resolveCoin(
   p: ParsedCard,
   venueId: VenueId | null,
-  vSymbol: string | null,
+  contract: VenueContract | null,
   opts: GatherOptions,
   deps: GatherDeps,
 ): Promise<{ coin: CoinChoice | null; multiplier: number }> {
   const cg = deps.coingecko!;
   const symbol = p.symbol!;
-  const prices = (m: number) => [p.entry, p.exit].filter((x): x is Printed => x != null).map((x) => x.value / m);
+  const raw = [p.entry, p.exit].filter((x): x is Printed => x != null).map((x) => x.value);
+  const byId = (r: CoinRow, confidence: "user" | "venue", alternatives: CoinChoice["alternatives"]) => {
+    const m = multiplierFor(r, raw, symbol.multiplier);
+    return {
+      coin: { id: r.id, name: r.name, symbol: r.symbol.toUpperCase(), confidence: m == null ? ("ambiguous" as const) : confidence, alternatives },
+      multiplier: m ?? symbol.multiplier,
+    };
+  };
   if (opts.coinId) {
     const [r] = await cg.coinsById([opts.coinId]);
-    return {
-      coin: r ? { id: r.id, name: r.name, symbol: r.symbol.toUpperCase(), confidence: "user", alternatives: [] } : null,
-      multiplier: symbol.multiplier,
-    };
+    return r ? byId(r, "user", []) : { coin: null, multiplier: symbol.multiplier };
   }
   let multiplier = symbol.multiplier;
   let rows = await cg.coinsBySymbol(symbol.base);
   if (!rows.length && multiplier !== 1) {
     // Some coins really are called 1000-something.
-    rows = await cg.coinsBySymbol(`${multiplier === 1e6 ? "1M" : multiplier}${symbol.base}`);
+    rows = await cg.coinsBySymbol(symbol.printedBase);
     multiplier = 1;
   }
-  if (venueId === "phoenix" && deps.venues && vSymbol) {
-    const id = await deps.venues.phoenixCoinGeckoId(vSymbol);
+  if (venueId === "phoenix" && deps.venues && contract) {
+    const id = await deps.venues.phoenixCoinGeckoId(contract.symbol);
     if (id) {
-      const r = rows.find((x) => x.id === id) ?? (await cg.coinsById([id]))[0];
-      const base = chooseCoin(rows.length ? rows : r ? [r] : [], prices(multiplier));
-      if (r) return { coin: { id: r.id, name: r.name, symbol: r.symbol.toUpperCase(), confidence: "venue", alternatives: base?.alternatives ?? [] }, multiplier };
+      const r = rows.find((x) => x.id === id) ?? (await cg.coinsById([id]).catch(() => []))[0];
+      if (r) return byId(r, "venue", chooseCoin(rows, raw.map((x) => x / multiplier))?.alternatives ?? []);
     }
   }
-  return { coin: chooseCoin(rows, prices(multiplier)), multiplier };
+  return { coin: chooseCoin(rows, raw.map((x) => x / multiplier)), multiplier };
 }
 
 export async function gatherMarketData(card: CardFields, opts: GatherOptions, deps: GatherDeps): Promise<MarketData> {
@@ -123,30 +134,60 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
   }
   if (!deps.coingecko && !deps.venues) return { ...EMPTY_MARKET, notes: ["No market data source is configured."] };
   const now = deps.now;
+  const started = performance.now();
+  const budget = deps.budgetMs ?? DEFAULT_BUDGET_MS;
+  /** Run one load within what is left of the budget; a failure or a timeout leaves a note and null. */
+  const safe = async <T>(what: string, fn: () => Promise<T>): Promise<T | null> => {
+    const left = budget - (performance.now() - started);
+    if (left <= 0) {
+      notes.push(`${what} was skipped: the time for one check ran out.`);
+      return null;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        fn(),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            notes.push(`${what} did not answer in time.`);
+            resolve(null);
+          }, left);
+        }),
+      ]);
+    } catch (err) {
+      notes.push(`${what} did not answer (${err instanceof Error ? err.message : "error"}).`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   // Request bounds on whole minutes and hours, so repeated checks hit the cache.
   const nowMin = Math.ceil(now / MINUTE) * MINUTE;
   const floorHour = (t: number) => Math.floor(t / HOUR) * HOUR;
   const floorMin = (t: number) => Math.floor(t / MINUTE) * MINUTE;
   const venueId = venueFromPlatform(card.platform);
-  const vSymbol = venueId ? venueSymbol(venueId, p.symbol) : null;
+  const contract = venueId ? venueContract(venueId, p.symbol) : null;
   const venueName = venueId ? VENUE_NAME[venueId] : "";
+  if (venueId && !contract) notes.push(`${venueName}'s own candles are not used: the card does not say which ${venueName} contract it is.`);
+  const venue = venueId && contract && deps.venues ? { id: venueId, contract, client: deps.venues } : null;
+  const venueCandles = (interval: "1m" | "1h", from: number, to: number) =>
+    venue ? safe(venueName, () => venue.client.candles({ venue: venue.id, symbol: venue.contract.symbol, category: venue.contract.category, interval, from, to })) : Promise.resolve(null);
 
-  // Round 1: the coin, and the venue's recent hourly candles.
-  const [resolved, recent] = await Promise.all([
-    deps.coingecko ? safe(notes, "CoinGecko", () => resolveCoin(p, venueId, vSymbol, opts, deps)) : Promise.resolve(null),
-    venueId && deps.venues
-      ? safe(notes, venueName, () => deps.venues!.candles({ venue: venueId, symbol: vSymbol!, interval: "1h", from: floorHour(now - VENUE_RECENT), to: nowMin }))
-      : Promise.resolve(null),
-  ]);
-  const coin = resolved?.coin ?? null;
-  if (deps.coingecko && resolved && !coin) notes.push(`${p.symbol.base} was not found on CoinGecko.`);
-
-  // Round 2: CoinGecko's last 90 days, and tether to put USDT prices on CoinGecko's USD scale.
+  // Rounds 1 and 2: the coin, then CoinGecko's last 90 days and tether (to put USDT prices on
+  // CoinGecko's USD scale); meanwhile, independently, the venue's recent hourly candles. A slow
+  // venue does not hold CoinGecko back.
   const needsTether = p.symbol.quote !== "USD" && p.symbol.quote !== "USDC";
-  const [hourly, tether] = await Promise.all([
-    coin && deps.coingecko ? safe(notes, "CoinGecko", () => deps.coingecko!.hourly90(coin.id)) : Promise.resolve(null),
-    coin && deps.coingecko && needsTether ? safe(notes, "CoinGecko", () => deps.coingecko!.hourly90("tether")) : Promise.resolve(null),
-  ]);
+  const coinGeckoSide = (async () => {
+    const resolved = deps.coingecko ? await safe("CoinGecko", () => resolveCoin(p, venueId, contract, opts, deps)) : null;
+    const coin = resolved?.coin ?? null;
+    const [hourly, tether] = await Promise.all([
+      coin && deps.coingecko ? safe("CoinGecko", () => deps.coingecko!.hourly90(coin.id)) : Promise.resolve(null),
+      coin && deps.coingecko && needsTether ? safe("CoinGecko", () => deps.coingecko!.hourly90("tether")) : Promise.resolve(null),
+    ]);
+    return { resolved, coin, hourly, tether };
+  })();
+  const [{ resolved, coin, hourly, tether }, recent] = await Promise.all([coinGeckoSide, venueCandles("1h", floorHour(now - VENUE_RECENT), nowMin)]);
+  if (deps.coingecko && resolved && !coin) notes.push(`${p.symbol.base} was not found on CoinGecko.`);
   const aggregate: Series[] = hourly ? [hourly] : [];
   const venueSeries: Series[] = [recent?.last, recent?.mark].filter((s): s is Series => s != null);
   const data: MarketData = {
@@ -154,32 +195,35 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
     multiplier: resolved?.multiplier ?? p.symbol.multiplier,
     aggregate,
     usdtUsd: tether,
-    venue: venueId ? { id: venueId, symbol: vSymbol!, series: venueSeries } : null,
+    venue: venue ? { id: venue.id, symbol: venue.contract.symbol, series: venueSeries } : null,
     notes,
   };
-  if (venueId && !venueSeries.length) notes.push(`${venueName} returned no candles for ${vSymbol}.`);
+  if (venue && !venueSeries.length) notes.push(`${venueName} returned no candles for ${venue.contract.symbol}.`);
   const pc = priceContext(data, p.symbol.quote);
   const tasks: Promise<unknown>[] = [];
-  const addVenue = (pair: { last: Series | null; mark: Series | null } | null) => {
+  const addVenue = (pair: CandlePair | null) => {
     for (const s of [pair?.last, pair?.mark]) if (s) venueSeries.push(s);
   };
 
-  // Round 3a: the whole history when a price is not in the last 90 days, and the 5-minute prices
-  // after the last full hour when the exit is not in the candles (it may be from the last minutes).
-  if (hourly && coin && deps.coingecko) {
-    const exitEp = p.exit ? latestAcross([hourly], band(p.exit), pc, now) : null;
-    const entryEp = p.entry ? latestAcross([hourly], band(p.entry), pc, exitEp?.end ?? now) : null;
-    if ((p.exit && !exitEp) || (p.entry && !entryEp)) {
-      tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.allHistory(coin.id)).then((s) => s && aggregate.push(s)));
-    }
-    if (p.exit && !exitEp) {
-      tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.recent5m(coin.id)).then((s) => s && s.candles.length > 0 && aggregate.push(s)));
-    }
+  // Round 3a: when a price is not in the last 90 days, CoinGecko's whole history, the 5-minute
+  // prices after the last full hour, and the card's own exchange's daily history since listing
+  // (the only witness that can say a price never traded there).
+  const exitEp = hourly && p.exit ? latestAcross([hourly], band(p.exit), pc, now) : null;
+  const entryEp = hourly && p.entry ? latestAcross([hourly], band(p.entry), pc, exitEp?.end ?? now) : null;
+  const missing = (p.exit != null && !exitEp) || (p.entry != null && !entryEp);
+  const undatedYear = cardTimeHypotheses(card.datetimeText, card.timezoneText, now, opts.postSeenAt)?.parsed.candidates.some((d) => d.year == null) ?? false;
+  if (coin && deps.coingecko && (missing || undatedYear)) {
+    tasks.push(safe("CoinGecko", () => deps.coingecko!.allHistory(coin.id)).then((s) => s && aggregate.push(s)));
+  }
+  if (coin && deps.coingecko && missing) {
+    tasks.push(safe("CoinGecko", () => deps.coingecko!.recent5m(coin.id)).then((s) => s && s.candles.length > 0 && aggregate.push(s)));
+  }
+  if (venue && missing) {
+    tasks.push(safe(venueName, () => venue.client.sinceListing(venue.id, venue.contract, now)).then(addVenue));
   }
 
   // Round 3b: the venue's minute candles at the end of the latest episode (now and before the post).
-  if (venueId && deps.venues && p.exit) {
-    const venues = deps.venues;
+  if (venue && p.exit) {
     const exit = p.exit;
     const refs = [...new Set([now, opts.postSeenAt].filter((x): x is number => x != null))];
     for (const ref of refs) {
@@ -189,16 +233,14 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
           if (!ep && hourly) {
             const cgEp = latestAcross([hourly], band(exit), pc, ref);
             if (cgEp && cgEp.end < now - VENUE_RECENT + DAY) {
-              const around = await safe(notes, venueName, () =>
-                venues.candles({ venue: venueId, symbol: vSymbol!, interval: "1h", from: floorHour(cgEp.start - 3 * DAY), to: Math.min(nowMin, floorHour(cgEp.end + DAY)) }),
-              );
+              const around = await venueCandles("1h", floorHour(cgEp.start - 3 * DAY), Math.min(nowMin, floorHour(cgEp.end + DAY)));
               addVenue(around);
               const fresh = [around?.last, around?.mark].filter((s): s is Series => s != null);
               ep = fresh.length ? latestAcross(fresh, band(exit), pc, ref) : null;
             }
           }
-          if (ep && ep.resolutionMs > MINUTE) {
-            addVenue(await safe(notes, venueName, () => venues.candles({ venue: venueId, symbol: vSymbol!, interval: "1m", from: floorMin(ep.end - HOUR), to: Math.min(nowMin, ep.end) })));
+          if (ep && ep.resolutionMs > MINUTE && ep.resolutionMs <= HOUR) {
+            addVenue(await venueCandles("1m", floorMin(ep.end - HOUR), Math.min(nowMin, ep.end)));
           }
         })(),
       );
@@ -206,24 +248,22 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
   }
 
   // Round 3c: candles around every reading of a printed date (every year it could be from).
-  const readings = cardTimeHypotheses(card.datetimeText, card.timezoneText, opts.postSeenAt ?? now, opts.postSeenAt != null);
+  const readings = cardTimeHypotheses(card.datetimeText, card.timezoneText, now, opts.postSeenAt);
   if (readings && (p.exit || p.entry)) {
-    const hyps = readings.hyps;
     const spans = new Map<string, { from: number; to: number }>();
-    for (const h of hyps) {
+    for (const h of readings.hyps) {
       const key = `${h.parts.year}-${h.parts.month}-${h.parts.day}`;
       const s = spans.get(key) ?? { from: Infinity, to: -Infinity };
       spans.set(key, { from: Math.min(s.from, h.start - 10 * MINUTE), to: Math.max(s.to, h.end + 10 * MINUTE) });
     }
     for (const raw of spans.values()) {
       const span = { from: floorMin(raw.from), to: Math.min(nowMin, floorMin(raw.to) + MINUTE) };
-      const to = span.to;
       if (coin && deps.coingecko && hourly?.coverage && span.from < hourly.coverage.from + HOUR) {
-        tasks.push(safe(notes, "CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, to + HOUR)).then((s) => s && aggregate.push(s)));
+        tasks.push(safe("CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, span.to + HOUR)).then((s) => s && aggregate.push(s)));
       }
-      // Venues keep minute history for about a year (BingX: 368 days); older spans would come back empty.
-      if (venueId && deps.venues && span.from > now - 400 * DAY) {
-        tasks.push(safe(notes, venueName, () => deps.venues!.candles({ venue: venueId, symbol: vSymbol!, interval: "1m", from: span.from, to })).then(addVenue));
+      // BingX keeps minute history for about a year (368 days): older spans would come back empty.
+      if (venue && (venue.id !== "bingx" || span.from > now - 400 * DAY)) {
+        tasks.push(venueCandles("1m", span.from, span.to).then(addVenue));
       }
     }
   }

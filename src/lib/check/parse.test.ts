@@ -26,6 +26,42 @@ describe("parsePrinted", () => {
     expect(parsePrinted("1.234,56", ",")!.value).toBeCloseTo(1234.56, 10);
   });
 
+  it("reads a number by its own separator when it shows one, whatever the card uses", () => {
+    expect(parsePrinted("0,4221", ".")!.value).toBeCloseTo(0.4221, 10);
+    expect(parsePrinted("15,08", ".")!.value).toBeCloseTo(15.08, 10);
+    expect(parsePrinted("+73,78%", ".")!.value).toBeCloseTo(73.78, 10);
+    expect(parsePrinted("0.4221", ",")!.value).toBeCloseTo(0.4221, 10);
+    expect(parsePrinted(".4221")!.value).toBeCloseTo(0.4221, 10);
+    expect(parsePrinted("+.85%")!.value).toBeCloseTo(0.85, 10);
+    // Only one separator before exactly three digits follows the card.
+    expect(parsePrinted("7,081", ".")!.value).toBe(7081);
+    expect(parsePrinted("7,081", ",")!.value).toBeCloseTo(7.081, 10);
+  });
+
+  it("reads every minus sign, and knows when no sign was printed", () => {
+    for (const text of ["－50.00%", "﹣50.00%", "‑50.00%", "−50.00%", "▼50.00%", "(50.00%)", "-50.00%"]) {
+      const p = parsePrinted(text)!;
+      expect(p.value, text).toBe(-50);
+      expect(p.signed, text).toBe(true);
+    }
+    expect(parsePrinted("50.00%")!.signed).toBe(false);
+    expect(parsePrinted("+50.00%")!.signed).toBe(true);
+  });
+
+  it("reads scale words and exponents", () => {
+    expect(parsePrinted("+1.23万")!.value).toBeCloseTo(12300, 6);
+    expect(parsePrinted("+12.3 K")!.value).toBeCloseTo(12300, 6);
+    expect(parsePrinted("+12,3 тыс.")!.value).toBeCloseTo(12300, 6);
+    expect(parsePrinted("1.23e-5")!.value).toBeCloseTo(0.0000123, 12);
+  });
+
+  it("flags amounts in a unit other than dollars", () => {
+    expect(parsePrinted("0.0123 BTC")!.foreignUnit).toBe(true);
+    expect(parsePrinted("+28.4610 USDT")!.foreignUnit).toBe(false);
+    expect(parsePrinted("$1,234")!.foreignUnit).toBe(false);
+    expect(parsePrinted("25X")!.foreignUnit).toBe(false);
+  });
+
   it("expands compact amounts and keeps their precision", () => {
     const p = parsePrinted("+1.2K")!;
     expect(p.value).toBe(1200);
@@ -68,6 +104,7 @@ describe("parseLeverage", () => {
     ["2,5x", 2.5],
     ["1,000x", 1000],
     ["Cross 10x", 10],
+    ["1:25", 25],
   ] as const)("%s", (text, value) => {
     expect(parseLeverage(text)).toBe(value);
   });
@@ -107,11 +144,30 @@ describe("parseSymbol", () => {
     ["BTCUSD", "BTC", "USD", 1],
     ["JUP", "JUP", null, 1],
     ["PUMPFUNUSDT", "PUMPFUN", "USDT", 1],
+    ["DOTUSD", "DOT", "USD", 1],
+    ["BNBUSD Perpetual", "BNB", "USD", 1],
+    ["BNBUSD_PERP", "BNB", "USD", 1],
+    ["XBTUSD", "BTC", "USD", 1],
+    ["APTUSD", "APT", "USD", 1],
+    ["BTC-PERPETUAL", "BTC", "USD", 1],
+    ["BTCUSD_250627", "BTC", "USD", 1],
+    ["BTCUSD-27JUN25", "BTC", "USD", 1],
+    ["BTCUSDZ25", "BTC", "USD", 1],
+    ["BTCUSD Quarterly 0627", "BTC", "USD", 1],
+    ["BTCFDUSD", "BTC", "USDC", 1],
+    ["BNB/BUSD", "BNB", "USDC", 1],
+    ["kPEPE", "PEPE", null, 1000],
+    ["KAVAUSDT", "KAVA", "USDT", 1],
   ] as const)("%s", (raw, base, quote, multiplier) => {
     const s = parseSymbol(raw)!;
     expect(s.base).toBe(base);
     expect(s.quote).toBe(quote);
     expect(s.multiplier).toBe(multiplier);
+  });
+
+  it("keeps the multiplier as printed for the exchange's own name", () => {
+    expect(parseSymbol("1000000MOGUSDT")).toMatchObject({ base: "MOG", multiplier: 1e6, printedBase: "1000000MOG" });
+    expect(parseSymbol("kBONK")).toMatchObject({ base: "BONK", kilo: true, printedBase: "BONK" });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ALL_OFFSETS, buildHypotheses, parseCardDatetime, parseTimezone, tzLabel } from "./time";
+import { ALL_OFFSETS, buildHypotheses, cardTimeHypotheses, parseCardDatetime, parseTimezone, tzLabel } from "./time";
 
 const REF = Date.UTC(2026, 11, 4, 12, 0); // 2026-12-04 12:00 UTC
 
@@ -47,6 +47,21 @@ describe("parseCardDatetime", () => {
     expect(parseCardDatetime("2026-11-04 20:57 GMT-3")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
   });
 
+  it("reads other date and clock forms", () => {
+    expect(parseCardDatetime("(+08:00) 2026-11-04 20:57")!.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 4, hour: 20, minute: 57 });
+    expect(parseCardDatetime("2026-11-04T20:57:00+08:00")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
+    expect(parseCardDatetime("25-11-24 20:57")!.candidates).toContainEqual(expect.objectContaining({ year: 2025, month: 11, day: 24 }));
+    expect(parseCardDatetime("2024 Nov 4")!.candidates).toEqual([{ year: 2024, month: 11, day: 4, hour: null, minute: null, second: null }]);
+    expect(parseCardDatetime("mar. 04/11 20:57")!.candidates.map((c) => [c.month, c.day])).toEqual([
+      [4, 11],
+      [11, 4],
+    ]);
+    expect(parseCardDatetime("4. marrask. 2024")).toBeNull();
+    expect(parseCardDatetime("2026-11-04 8:57 P.M.")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
+    expect(parseCardDatetime("2026-11-04 下午8:57")!.candidates[0]).toMatchObject({ hour: 20, minute: 57 });
+    expect(parseCardDatetime("2024-11-04 ~ 2024-11-05 09:12")).toBeNull();
+  });
+
   it("does not treat a bare clock as a date", () => {
     expect(parseCardDatetime("21:47")).toBeNull();
     expect(parseCardDatetime("")).toBeNull();
@@ -68,6 +83,34 @@ describe("parseTimezone", () => {
   it("needs a UTC or GMT prefix inside a date string", () => {
     expect(parseTimezone("2026-11-23 15:41", false)).toBeNull();
     expect(parseTimezone("2026-11-23 15:41 UTC+8", false)).toBe(480);
+    expect(parseTimezone("UTC+8 2026-11-23 15:41", false)).toBe(480);
+  });
+
+  it("reads fullwidth signs and dotted minutes, and gives up rather than guess UTC", () => {
+    expect(parseTimezone("UTC＋8")).toBe(480);
+    expect(parseTimezone("UTC‑3")).toBe(-180);
+    expect(parseTimezone("UTC+5.30")).toBe(330);
+    expect(parseTimezone("UTC+abc")).toBeNull();
+    expect(parseTimezone("UTC)")).toBe(0);
+  });
+});
+
+describe("cardTimeHypotheses", () => {
+  it("takes a bare offset printed with the date as the zone", () => {
+    const r = cardTimeHypotheses("(+08:00) 2026-11-04 20:57", null, REF)!;
+    expect(r.tz).toBe(480);
+    expect(new Date(r.hyps[0]!.start).toISOString()).toBe("2026-11-04T12:57:00.000Z");
+  });
+
+  it("does not let a rough post time drop the card's own reading", () => {
+    // Shared at 2026-11-04 17:57Z; the user says they saw it two days earlier.
+    const r = cardTimeHypotheses("11-04 20:57", null, REF, Date.UTC(2026, 10, 2, 18))!;
+    expect(r.hyps.some((h) => h.label === "UTC+3" && new Date(h.start).toISOString() === "2026-11-04T17:57:00.000Z")).toBe(true);
+  });
+
+  it("adds the years before an old post time", () => {
+    const r = cardTimeHypotheses("11-04 20:57", "UTC+3", REF, Date.UTC(2023, 11, 1))!;
+    expect([...new Set(r.hyps.filter((h) => h.parts.month === 11).map((h) => h.parts.year))].sort()).toEqual([2021, 2022, 2023, 2024, 2025, 2026]);
   });
 });
 

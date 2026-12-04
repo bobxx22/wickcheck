@@ -76,11 +76,31 @@ describe("a price the coin never had", () => {
     sinceListing: true,
   };
 
-  it("is a mismatch when the whole history was checked", () => {
-    const r = runChecks(fake, market([cgHourly(MIDS), fourDay]), { now: NOW });
+  // The card's own exchange, with its whole daily history: the only witness that can say "never".
+  const bybitDaily = (hi: number) => ({
+    ...series({ bars: Array.from({ length: 400 }, () => [5, hi] as [number, number]), start: NOW - 400 * DAY, res: DAY, source: "bybit", label: "Bybit TSTUSDT daily last price since listing" }),
+    sinceListing: true,
+  });
+  const onBybit = (hi: number) => ({ venue: { id: "bybit" as const, symbol: "TSTUSDT", series: [bybitDaily(hi)] } });
+
+  it("is a mismatch when the card's own exchange never traded the price", () => {
+    const r = runChecks({ ...fake, platform: "Bybit" }, market([cgHourly(MIDS), fourDay], onBybit(12)), { now: NOW });
     expect(check(r, "exit_history").status).toBe("fail");
+    expect(check(r, "exit_history").summary).toMatch(/Bybit never traded/);
     expect(r.verdict).toBe("mismatch");
     expect(r.verdictLabel).toBe("Doesn't match the market");
+  });
+
+  it("is not counted on CoinGecko's word alone: one exchange's wick can go past it", () => {
+    const r = runChecks(fake, market([cgHourly(MIDS), fourDay]), { now: NOW });
+    expect(check(r, "exit_history").status).toBe("inconclusive");
+    expect(check(r, "exit_history").summary).toMatch(/wick/);
+    expect(r.verdict).toBe("not_enough_data");
+  });
+
+  it("passes when the exchange did trade there, even past CoinGecko's range", () => {
+    const r = runChecks({ ...fake, platform: "Bybit" }, market([cgHourly(MIDS), fourDay], onBybit(20.5)), { now: NOW });
+    expect(check(r, "exit_history").status).toBe("pass");
   });
 
   it("is not enough data when only 90 days were available", () => {
@@ -89,10 +109,10 @@ describe("a price the coin never had", () => {
     expect(r.verdict).toBe("not_enough_data");
   });
 
-  it("is not counted while the coin is ambiguous", () => {
-    const r = runChecks(fake, market([cgHourly(MIDS), fourDay], { coin: { ...COIN, confidence: "ambiguous" } }), { now: NOW });
+  it("is never 'no contradictions' while the coin is ambiguous", () => {
+    const r = runChecks(LONG, market([cgHourly(MIDS)], { coin: { ...COIN, confidence: "ambiguous" } }), { now: NOW });
     expect(check(r, "coin").status).toBe("warn");
-    expect(check(r, "exit_history").status).toBe("inconclusive");
+    expect(check(r, "exit_history").status).toBe("pass");
     expect(r.verdict).toBe("not_enough_data");
   });
 
@@ -183,9 +203,10 @@ describe("doubts that keep a missing price from being called impossible", () => 
     expect(check(r, "exit_history").summary).toMatch(/could have reached it since/);
   });
 
-  it("still fails when the data reaches now", () => {
+  it("without a gap it is still only CoinGecko's word, so it is not counted", () => {
     const r = runChecks(nine, market([cgHourly(repeat(9, 2160)), listed(800)]), { now: NOW });
-    expect(check(r, "exit_history").status).toBe("fail");
+    expect(check(r, "exit_history").status).toBe("inconclusive");
+    expect(check(r, "exit_history").summary).toMatch(/wick/);
   });
 
   it("allows for trading before a young coin was listed", () => {
@@ -193,8 +214,54 @@ describe("doubts that keep a missing price from being called impossible", () => 
     const young = runChecks(far, market([cgHourly(repeat(9, 2160)), listed(100)]), { now: NOW });
     expect(check(young, "exit_history").status).toBe("inconclusive");
     expect(check(young, "exit_history").summary).toMatch(/before a listing/);
-    const old = runChecks(far, market([cgHourly(repeat(9, 2160)), listed(800)]), { now: NOW });
-    expect(check(old, "exit_history").status).toBe("fail");
+  });
+
+  it("does not let 5-minute samples shrink the allowance after the last candle", () => {
+    // Hourly candles end 50 minutes ago; samples since then are flat at 9, one spike between them.
+    const lagging = cgHourly(repeat(9, 2160), NOW - 50 * MINUTE);
+    const samples = {
+      ...series({ bars: Array.from({ length: 10 }, () => [9, 9] as [number, number]), start: NOW - 50 * MINUTE, res: 5 * MINUTE, label: "CoinGecko 5-minute prices" }),
+      points: true,
+    };
+    const r = runChecks(nine, market([lagging, listed(800), samples]), { now: NOW });
+    expect(check(r, "exit_history").summary).toMatch(/could have reached it since/);
+  });
+});
+
+describe("an old BingX card without a year", () => {
+  // Shared in 2023: the three latest readings (2026, 2025, 2024) all miss.
+  const link = card({ platform: "BingX", symbol: "LINKUSDT", side: "long", leverage: "10X", entryPrice: "20.00", exitPrice: "21.00", exitPriceLabel: "last", pnlPercent: "+50.00%", positionStatus: "open", datetimeText: "11-04 20:57" });
+  const covering = (y: number, m: number, d: number, price: number) =>
+    series({ bars: Array.from({ length: 60 }, () => [price, price * 1.002] as [number, number]), start: Date.UTC(y, m - 1, d) - 14 * HOUR, res: HOUR, label: `CoinGecko 1-hour candles from ${y}-${m}-${d}` });
+  const recent = [
+    cgHourly(repeat(9, 2160)),
+    covering(2025, 11, 4, 14),
+    covering(2024, 11, 4, 12),
+    covering(2026, 4, 11, 15),
+    covering(2025, 4, 11, 13),
+    covering(2024, 4, 11, 11),
+  ];
+  // 4-day candles since 2020 at 5-10, except the one holding 2023-11-04 (index 350: Nov 1-5, 2023).
+  const history = (priceIn2023: number) => ({
+    ...series({ bars: Array.from({ length: 400 }, (_, i) => (i === 350 ? [priceIn2023, priceIn2023 * 1.05] : [5, 10]) as [number, number]), start: Date.UTC(2020, 0, 1), res: 4 * DAY, label: "CoinGecko candles since listing" }),
+    sinceListing: true,
+  });
+
+  it("can still be a mismatch when every year since listing is ruled out", () => {
+    const r = runChecks(link, market([...recent, history(5)]), { now: NOW });
+    expect(check(r, "printed_time").status).toBe("fail");
+  });
+
+  it("is not counted when the coin was at those prices on that day in an older year", () => {
+    // The 4-day candle around 2023-11-04 holds 21.
+    const r = runChecks(link, market([...recent, history(20.5)]), { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
+    expect(check(r, "printed_time").summary).toMatch(/prices fit 20/);
+  });
+
+  it("is not counted without the coin's history", () => {
+    const r = runChecks(link, market(recent), { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
   });
 });
 
@@ -232,10 +299,16 @@ describe("a card from an earlier year", () => {
 });
 
 describe("liquidation", () => {
-  it("is a mismatch when an open position is already past its liquidation price", () => {
-    const r = runChecks(card({ ...LONG, exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
+  it("is a mismatch when an open isolated position is already past its liquidation price", () => {
+    const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
     expect(check(r, "liq_open").status).toBe("fail");
     expect(r.verdict).toBe("mismatch");
+  });
+
+  it("only warns on cross margin, where the price belongs to the whole account (hedge mode)", () => {
+    const hedge = card({ platform: "Binance", symbol: "BTCUSDT Perp", side: "long", leverage: "20x", marginMode: "cross", entryPrice: "60,000.0", exitPrice: "59,000.0", exitPriceLabel: "mark", pnlPercent: "-33.33%", liquidationPrice: "63,735.2", positionStatus: "open" });
+    expect(check(runChecks(hedge, EMPTY_MARKET, { now: NOW }), "liq_open").status).toBe("warn");
+    expect(check(runChecks({ ...hedge, marginMode: null }, EMPTY_MARKET, { now: NOW }), "liq_open").status).toBe("warn");
   });
 
   // entry at 100, a dip to about 94, then 103: a 50x long (liquidation about 98) dies on the way.
@@ -245,10 +318,11 @@ describe("liquidation", () => {
   const exitTime = NOW - HOUR;
   const fifty = card({ symbol: "TSTUSDT", side: "long", leverage: "50x", entryPrice: "100.00", exitPrice: "103.00", pnlPercent: "+150.00%", positionStatus: "open" });
 
-  it("fails an isolated position whose own liquidation price was crossed", () => {
+  it("warns, and never accuses, when an isolated position's own liquidation price was crossed", () => {
     const r = runChecks({ ...fifty, marginMode: "isolated", liquidationPrice: "98.00" }, market([agg]), { now: NOW, entryTime, exitTime });
-    expect(check(r, "liq_path").status).toBe("fail");
-    expect(r.verdict).toBe("mismatch");
+    expect(check(r, "liq_path").status).toBe("warn");
+    expect(check(r, "liq_path").summary).toMatch(/unless margin was added during the trade/);
+    expect(r.verdict).toBe("no_contradictions");
   });
 
   it("only warns on the approximate formula, which ignores margin added later", () => {

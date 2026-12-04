@@ -62,6 +62,18 @@ describe("latestEpisode", () => {
   });
 });
 
+describe("latestAcross with coarse and fine candles", () => {
+  it("lets hourly candles, not a wide 4-day candle, answer for the days they cover", () => {
+    // 4-day candles 9.97-10.03 cover the last 8 days; hourly candles cover the last 4 days at 10.
+    // 10.15 is inside the 4-day 2% band but not the hourly 1% band.
+    const fourDay = series({ bars: [[9.97, 10.03], [9.97, 10.03]], start: T0, res: 4 * 86_400_000 });
+    const hourly = series({ bars: path(repeat(10, 96)), start: T0 + 4 * 86_400_000, res: HOUR });
+    const e = latestAcross([hourly, fourDay], { lo: 10.15, hi: 10.15 }, IDENTITY, T0 + 8 * 86_400_000);
+    expect(e?.resolutionMs).toBe(4 * 86_400_000);
+    expect(e?.end).toBe(T0 + 4 * 86_400_000);
+  });
+});
+
 describe("latestAcross", () => {
   it("prefers the finer series inside the coarse candle", () => {
     const hourly = series({ bars: path([10, 10, 11]), start: T0, res: HOUR, source: "bybit", label: "h" });

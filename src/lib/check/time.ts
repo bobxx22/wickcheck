@@ -10,13 +10,24 @@ export interface DateParts {
 }
 
 export interface ParsedCardTime {
-  /** More than one when the order of day and month is ambiguous (11-04 can be Nov 4 or Apr 11). */
+  /** More than one when the reading is ambiguous (11-04 can be Nov 4 or Apr 11). */
   candidates: DateParts[];
   precision: "day" | "minute" | "second";
 }
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const MONTH_RE = "(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\\.?";
+/** English month names, full or abbreviated, and nothing longer ("MARRASK" is not March). */
+const MONTH_RE =
+  "(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\\.?(?![A-Z])";
+const monthIndex = (name: string) => MONTHS.indexOf(name.slice(0, 3)) + 1;
+
+const DASHES = /[‐‑‒–—−➖﹘]/g;
+const PM = new Set(["PM", "P.M.", "P.M", "PM.", "下午", "午後", "오후"]);
+const MERIDIEM = "(A\\.?M\\.?|P\\.?M\\.?|上午|下午|午前|午後|오전|오후)";
+
+function prep(text: string): string {
+  return text.normalize("NFKC").toUpperCase().replace(/[   ]/g, " ").replace(DASHES, "-");
+}
 
 function validDate(y: number, m: number, d: number): boolean {
   if (m < 1 || m > 12 || d < 1 || d > 31) return false;
@@ -24,28 +35,32 @@ function validDate(y: number, m: number, d: number): boolean {
   return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+/** A bare offset such as "+08:00" at the start or end of the text, or in brackets. */
+const BARE_OFFSET = /(?:^|[\s(])([+-]\d{2}:?\d{2})(?=$|[\s)])|(?<=\d)([+-]\d{2}:\d{2})$/;
+
 export function parseCardDatetime(text: string | null | undefined): ParsedCardTime | null {
   if (!text) return null;
-  let s = text
-    .toUpperCase()
-    .replace(/[   ]/g, " ")
-    .replace(/[−‐‒–—]/g, "-")
+  let s = prep(text)
     .replace(/(\d)T(\d)/, "$1 $2")
-    // A zone such as "(UTC+08:00)" is not the time of day: drop it before looking for the clock.
-    .replace(/\(?\s*(?:UTC|GMT)\s*(?:[+-]\s*\d{1,2}(?::?\d{2})?)?\s*\)?/g, " ")
+    // A zone is not the time of day: drop "(UTC+08:00)", "GMT-3" and bare "+08:00" before looking for the clock.
+    .replace(/\(?\s*(?:UTC|GMT)\s*(?:[+-]\s*\d{1,2}(?:[:.]?\d{2})?)?\s*\)?/g, " ")
+    .replace(BARE_OFFSET, " ")
     .trim();
+  // Two full dates (a range) cannot be told apart.
+  if ((s.match(/\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}/g) ?? []).length > 1) return null;
 
   let hour: number | null = null;
   let minute: number | null = null;
   let second: number | null = null;
-  const tm = /(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(AM|PM)?/.exec(s);
+  const tm = new RegExp(`(?:${MERIDIEM}\\s*)?(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\.\\d+)?\\s*(?:${MERIDIEM})?`).exec(s);
   if (tm) {
-    hour = Number(tm[1]);
-    minute = Number(tm[2]);
-    second = tm[3] ? Number(tm[3]) : null;
-    if (tm[4]) {
-      if (hour < 1 || hour > 12) return null;
-      hour = (hour % 12) + (tm[4] === "PM" ? 12 : 0);
+    hour = Number(tm[2]);
+    minute = Number(tm[3]);
+    second = tm[4] ? Number(tm[4]) : null;
+    const marker = tm[1] ?? tm[5];
+    if (marker) {
+      if (hour > 12) return null;
+      hour = (hour % 12) + (PM.has(marker.replace(/\s/g, "")) ? 12 : 0);
     }
     if (hour > 23 || minute > 59 || (second ?? 0) > 59) return null;
     s = `${s.slice(0, tm.index)} ${s.slice(tm.index + tm[0].length)}`;
@@ -58,10 +73,11 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   let m: RegExpExecArray | null;
   if ((m = /(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/.exec(s))) {
     push(Number(m[1]), Number(m[2]), Number(m[3]));
-  } else if ((m = /(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/.exec(s))) {
+  } else if ((m = /(?<!\d)(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/.exec(s))) {
     const a = Number(m[1]);
     const b = Number(m[3]);
-    const y = m[4]!.length === 2 ? 2000 + Number(m[4]) : Number(m[4]);
+    const c = Number(m[4]);
+    const y = m[4]!.length === 2 ? 2000 + c : c;
     if (m[2] === ".") {
       push(y, b, a); // European day.month.year
       if (b > 12) push(y, a, b);
@@ -69,11 +85,9 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
       push(y, b, a);
       push(y, a, b);
     }
-  } else if ((m = new RegExp(`(\\d{1,2})\\s*${MONTH_RE},?\\s*(\\d{4})?`).exec(s))) {
-    push(m[3] ? Number(m[3]) : null, MONTHS.indexOf(m[2]!) + 1, Number(m[1]));
-  } else if ((m = new RegExp(`${MONTH_RE}\\s*(\\d{1,2})(?:ST|ND|RD|TH)?,?\\s*(\\d{4})?`).exec(s))) {
-    push(m[3] ? Number(m[3]) : null, MONTHS.indexOf(m[1]!) + 1, Number(m[2]));
-  } else if ((m = /(\d{1,2})([-/.])(\d{1,2})(?![-/.]?\d)/.exec(s))) {
+    // A two-digit year can also come first: 25-11-24 is 2025-11-24 in East Asian short dates.
+    if (m[4]!.length === 2) push(2000 + a, b, c);
+  } else if ((m = /(?<!\d)(\d{1,2})([-/.])(\d{1,2})(?![-/.]?\d)/.exec(s))) {
     const a = Number(m[1]);
     const b = Number(m[3]);
     if (m[2] === ".") {
@@ -84,6 +98,12 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
       push(null, a, b);
       push(null, b, a);
     }
+  } else if ((m = new RegExp(`(\\d{4})\\s+${MONTH_RE}\\s+(\\d{1,2})(?!\\d)`).exec(s))) {
+    push(Number(m[1]), monthIndex(m[2]!), Number(m[3]));
+  } else if ((m = new RegExp(`(?<!\\d)(\\d{1,2})\\s*${MONTH_RE},?\\s*(\\d{4})?(?!\\d)`).exec(s))) {
+    push(m[3] ? Number(m[3]) : null, monthIndex(m[2]!), Number(m[1]));
+  } else if ((m = new RegExp(`${MONTH_RE}\\s*(\\d{1,2})(?!\\d)(?:ST|ND|RD|TH)?,?\\s*(\\d{4})?`).exec(s))) {
+    push(m[3] ? Number(m[3]) : null, monthIndex(m[1]!), Number(m[2]));
   }
   if (dates.length === 0) return null;
   const precision = second != null ? "second" : hour != null ? "minute" : "day";
@@ -93,28 +113,46 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
   };
 }
 
-const DASHES = /[−‐‒–—]/g;
-
-/** "UTC+8", "GMT+03:00", "(UTC+08:00)", "UTC" -> offset in minutes. Bare "+8" only when allowBare. */
+/**
+ * "UTC+8", "GMT+03:00", "(UTC+08:00)", "UTC+5.30", "UTC" -> offset in minutes. Bare "+8" only when
+ * allowBare. A zone that is printed but cannot be read gives null (every zone is tried), never 0.
+ */
 export function parseTimezone(text: string | null | undefined, allowBare = true): number | null {
   if (!text) return null;
-  const s = text.toUpperCase().replace(DASHES, "-").replace(/\s/g, "");
-  const re = allowBare ? /(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?/ : /(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?/;
-  const m = re.exec(s);
-  if (m) {
+  const s = prep(text);
+  const named = /(UTC|GMT)\s*(.*)$/.exec(s);
+  const offset = /^([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)/;
+  const read = (m: RegExpExecArray | null) => {
+    if (!m) return null;
     const h = Number(m[2]);
     const mm = Number(m[3] ?? 0);
     if (h > 14 || mm > 59) return null;
     return (m[1] === "-" ? -1 : 1) * (h * 60 + mm);
+  };
+  if (named) {
+    const rest = named[2]!;
+    // "UTC", "(UTC)", "UTC, ...", "UTC 2026-11-23": plain UTC. "UTC+8": the offset. Anything else
+    // after it ("UTC+abc", "UTC8") cannot be read, and an unread zone is not UTC.
+    if (rest === "" || /^[)\]]/.test(rest) || /^[^+\-A-Z0-9]/.test(rest) || /^\d{4}/.test(rest)) return 0;
+    return read(offset.exec(rest));
   }
-  if (/(?:^|[^A-Z])(UTC|GMT)(?:[^A-Z]|$)/.test(s)) return 0;
-  return null;
+  if (!allowBare) return null;
+  const bare = /([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)/.exec(s);
+  return read(bare);
 }
 
-/** Every offset in use: 27 whole hours from UTC-12 to UTC+14 and the 12 fractional ones. */
+/** The zone of a bare offset written in the date text ("+08:00 2026-11-04 20:57"). */
+function bareOffset(text: string | null): number | null {
+  if (!text) return null;
+  const m = BARE_OFFSET.exec(prep(text));
+  const raw = m?.[1] ?? m?.[2];
+  return raw ? parseTimezone(raw) : null;
+}
+
+/** Every offset in use: 27 whole hours from UTC-12 to UTC+14 and the 13 fractional ones. */
 export const ALL_OFFSETS: number[] = [
   ...Array.from({ length: 27 }, (_, i) => (i - 12) * 60),
-  -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
+  -570, -210, -150, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
 ].sort((a, b) => a - b);
 
 export function tzLabel(offsetMinutes: number): string {
@@ -136,21 +174,35 @@ export interface TimeHypothesis {
 }
 
 const SPAN = { day: 86_400_000, minute: 60_000, second: 1_000 } as const;
+const NOW_SLACK = 5 * 60_000;
+const USER_SLACK = 86_400_000;
 
 /**
  * The readings of a card's printed date, the same way for fetching data and for checking it.
- * `fromUser` means the reference is the user's rough "when I saw the post", which gets a day of slack.
+ * Readings come from now (a card cannot be from the future) and, when the user said when they saw
+ * the post, also from that time: an older post time must not hide an older year. The user's time
+ * never removes a reading.
  */
 export function cardTimeHypotheses(
   datetimeText: string | null,
   timezoneText: string | null,
-  reference: number,
-  fromUser: boolean,
+  now: number,
+  postSeenAt?: number | null,
 ): { parsed: ParsedCardTime; tz: number | null; hyps: TimeHypothesis[] } | null {
   const parsed = parseCardDatetime(datetimeText);
   if (!parsed) return null;
-  const tz = parseTimezone(timezoneText) ?? parseTimezone(datetimeText, false);
-  const hyps = buildHypotheses(parsed, tz, reference, { futureSlackMs: fromUser ? 86_400_000 : 5 * 60_000 });
+  const tz = parseTimezone(timezoneText) ?? parseTimezone(datetimeText, false) ?? bareOffset(datetimeText);
+  const hyps = buildHypotheses(parsed, tz, now, { futureSlackMs: NOW_SLACK });
+  if (postSeenAt != null && postSeenAt < now) {
+    const seen = new Set(hyps.map((h) => `${h.offsetMinutes}|${h.start}`));
+    for (const h of buildHypotheses(parsed, tz, postSeenAt, { futureSlackMs: USER_SLACK })) {
+      const key = `${h.offsetMinutes}|${h.start}`;
+      if (h.start <= now + NOW_SLACK && !seen.has(key)) {
+        seen.add(key);
+        hyps.push(h);
+      }
+    }
+  }
   return { parsed, tz, hyps };
 }
 

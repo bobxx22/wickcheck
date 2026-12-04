@@ -6,7 +6,7 @@ import { card } from "../check/testing";
 import { CoinGeckoClient, pointsToSeries, toSeries, type CoinRow } from "./coingecko";
 import { chooseCoin, gatherMarketData } from "./gather";
 import { MemoryCache, type FetchLike } from "./http";
-import { VenueClient, venueFromPlatform, venueSymbol } from "./venues";
+import { VenueClient, venueContract, venueFromPlatform } from "./venues";
 
 const NOW = Date.UTC(2026, 11, 4, 12);
 
@@ -75,6 +75,14 @@ describe("chooseCoin", () => {
     expect(chooseCoin([dead, { ...row("junk", 0.0011, 0, 0.002, 0.0005), total_volume: 0 }], [0.0011])!.confidence).toBe("market_cap");
   });
 
+  it("asks rather than pick a large coin whose range never held the card's prices", () => {
+    // ABC Protocol (2B, never above 2.00) and ABC Game (80M, trading at 2.60): the card is at 2.40-2.60.
+    const protocol = row("abc-protocol", 1.2, 2e9, 2.0, 0.4);
+    const game = row("abc-game", 2.6, 8e7, 3.1, 0.5);
+    expect(chooseCoin([protocol, game], [2.4, 2.6])!.confidence).toBe("ambiguous");
+    expect(chooseCoin([protocol, game], [1.1, 1.2])!.confidence).toBe("market_cap");
+  });
+
   it("admits ambiguity instead of guessing", () => {
     expect(chooseCoin([row("a", 0.001, 5e6), row("b", 0.0012, 3e6)], [0.0011])!.confidence).toBe("ambiguous");
     expect(chooseCoin([row("only", 100, 1e9)], [0.5])!.confidence).toBe("ambiguous");
@@ -83,16 +91,25 @@ describe("chooseCoin", () => {
   });
 });
 
-describe("venue names", () => {
+describe("venue contracts", () => {
   it.each([
-    ["Bybit", "BTCUSDT", "bybit", "BTCUSDT"],
-    ["BingX", "XMRUSDT", "bingx", "XMR-USDT"],
-    ["BingX", "1000PEPEUSDT", "bingx", "1000PEPE-USDT"],
-    ["Bybit", "SHIB1000USDT", "bybit", "SHIB1000USDT"],
-    ["Phoenix", "SOL-PERP", "phoenix", "SOL"],
-  ] as const)("%s %s", (platform, symbol, venue, expected) => {
+    ["Bybit", "BTCUSDT", "bybit", "BTCUSDT", "linear"],
+    ["BingX", "XMRUSDT", "bingx", "XMR-USDT", "linear"],
+    ["BingX", "1000PEPEUSDT", "bingx", "1000PEPE-USDT", "linear"],
+    ["Bybit", "SHIB1000USDT", "bybit", "SHIB1000USDT", "linear"],
+    ["Bybit", "1000000MOGUSDT", "bybit", "1000000MOGUSDT", "linear"],
+    ["Bybit", "BTCUSD", "bybit", "BTCUSD", "inverse"],
+    ["Phoenix", "SOL-PERP", "phoenix", "SOL", "linear"],
+    ["Phoenix", "kBONK", "phoenix", "kBONK", "linear"],
+  ] as const)("%s %s", (platform, symbol, venue, expected, category) => {
     expect(venueFromPlatform(platform)).toBe(venue);
-    expect(venueSymbol(venue, parseSymbol(symbol)!)).toBe(expected);
+    expect(venueContract(venue, parseSymbol(symbol)!)).toEqual({ symbol: expected, category });
+  });
+
+  it("does not guess a contract the card does not name", () => {
+    // Bybit's BTCPERP is the USDC perp: without a quote the USDT contract is not assumed.
+    expect(venueContract("bybit", parseSymbol("BTCPERP")!)).toBeNull();
+    expect(venueContract("bingx", parseSymbol("ETH-PERP")!)).toBeNull();
   });
 
   it("knows only the venues it has candles for", () => {
@@ -145,6 +162,34 @@ describe("VenueClient", () => {
     expect(last!.coverage!.from).toBe(from);
     expect(mark!.candles).toHaveLength(3);
     expect(last!.quote).toBe("USDC");
+  });
+
+  it("does not keep a failed answer, and shares one request between identical loads", async () => {
+    let calls = 0;
+    let failing = true;
+    const client = new VenueClient({
+      clock: () => NOW,
+      cache: new MemoryCache(() => NOW),
+      fetch: fakeFetch(() => {
+        calls++;
+        return failing ? { code: 100410, msg: "rate limited" } : { code: 0, data: [{ open: "1", close: "1", high: "1", low: "1", time: from }] };
+      }),
+    });
+    const req = { venue: "bingx" as const, symbol: "XMR-USDT", interval: "1m" as const, from, to: NOW };
+    expect((await client.candles(req)).last).toBeNull();
+    failing = false;
+    const before = calls;
+    const [a, b] = await Promise.all([client.candles(req), client.candles(req)]);
+    expect(a.last).not.toBeNull();
+    expect(b).toBe(a);
+    expect(calls - before).toBe(2); // one request for last and one for mark, shared by both loads
+  });
+
+  it("asks Bybit for coin-margined contracts in the inverse category", async () => {
+    const log: string[] = [];
+    const client = new VenueClient({ clock: () => NOW, fetch: fakeFetch(() => ({ retCode: 0, retMsg: "OK", result: { list: [] } }), log) });
+    await client.candles({ venue: "bybit", symbol: "BTCUSD", category: "inverse", interval: "1m", from, to: NOW });
+    expect(log.every((l) => l.includes("category=inverse"))).toBe(true);
   });
 
   it("starts coverage where the venue's history starts", async () => {
@@ -213,6 +258,32 @@ describe("gatherMarketData", () => {
     const { log, cg, fields } = setup(10.01);
     await gatherMarketData({ ...fields, datetimeText: "2026-06-01 10:00", timezoneText: "UTC" }, {}, { coingecko: cg, venues: null, now: NOW });
     expect(log.some((l) => l.includes("/ohlc/range"))).toBe(true);
+  });
+
+  it("leaves out a source that does not answer in time, with a note", async () => {
+    const { cg, fields } = setup(10.01);
+    const hanging = new VenueClient({ clock: () => NOW, fetch: () => new Promise<Response>(() => {}) });
+    const started = performance.now();
+    const data = await gatherMarketData({ ...fields, platform: "Bybit" }, {}, { coingecko: cg, venues: hanging, now: NOW, budgetMs: 300 });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(data.notes.some((n) => /did not answer in time|time for one check ran out/.test(n))).toBe(true);
+    expect(data.aggregate.length).toBeGreaterThan(0);
+  });
+
+  it("checks a coin Phoenix names by id at the contract's real scale (kBONK = 1000 BONK)", async () => {
+    const fetchFn = fakeFetch((url) => {
+      if (url.host === "perp-api.phoenix.trade" && url.pathname.includes("/view/exchange/market/")) return { metadata: { coinGeckoId: "bonk" } };
+      if (url.host === "perp-api.phoenix.trade") return [];
+      if (url.pathname.endsWith("/coins/markets")) return [{ ...row("bonk", 0.000002, 2e9, 0.00006, 0.0000001), symbol: "bonk" }];
+      if (url.pathname.endsWith("/ohlc")) return hourlyRows(0.000002);
+      return new Response("not found", { status: 404 });
+    });
+    const cg = new CoinGeckoClient({ apiKey: "test", fetch: fetchFn, clock: () => NOW });
+    const venues = new VenueClient({ fetch: fetchFn, clock: () => NOW });
+    const fields = card({ platform: "Phoenix", symbol: "kBONK", side: "short", leverage: "3x", entryPrice: "0.002500", exitPrice: "0.002060", pnlPercent: "+52.80%", positionStatus: "open" });
+    const data = await gatherMarketData(fields, {}, { coingecko: cg, venues, now: NOW });
+    expect(data.coin).toMatchObject({ id: "bonk", confidence: "venue" });
+    expect(data.multiplier).toBe(1000);
   });
 
   it("says why it fetched nothing", async () => {

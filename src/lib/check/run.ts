@@ -8,6 +8,8 @@ import {
   crossedInside,
   DAY,
   displayName,
+  distance,
+  toleranceFor,
   HOUR,
   inWindow,
   latestAcross,
@@ -183,7 +185,7 @@ function checkCoin({ p, data }: Ctx): CheckResult {
   }
 }
 
-function checkLiqOpen({ p }: Ctx): CheckResult {
+function checkLiqOpen({ card, p }: Ctx): CheckResult {
   const title = "Liquidation price against the current price";
   if (!p.liq) return { id: "liq_open", status: "skipped", title, summary: "No liquidation price on the card.", evidence: [] };
   if (!p.isOpen || !p.exit || !p.side) {
@@ -193,11 +195,16 @@ function checkLiqOpen({ p }: Ctx): CheckResult {
   const beyond = side === "long" ? (liq.value - exit.value) / liq.value : (exit.value - liq.value) / liq.value;
   const evidence: Evidence[] = [{ kind: "formula", text: `${side}: current ${exit.text}, liquidation ${liq.text}` }];
   if (beyond > 0.005) {
+    // On cross margin (and in hedge mode) the liquidation price belongs to the whole account and can
+    // sit on the profit side of one position. Only an isolated position's own level is a contradiction.
+    const isolated = card.marginMode === "isolated";
     return {
       id: "liq_open",
-      status: "fail",
+      status: isolated ? "fail" : "warn",
       title,
-      summary: `The current price ${exit.text} is already past the liquidation price ${liq.text}: an open ${side} would have been closed.`,
+      summary: isolated
+        ? `The current price ${exit.text} is already past the liquidation price ${liq.text}: an open isolated ${side} would have been closed.`
+        : `The current price ${exit.text} is past the liquidation price ${liq.text}. On cross margin or in hedge mode that price belongs to the whole account, so it is not counted.`,
       evidence,
     };
   }
@@ -260,7 +267,7 @@ function checkExitHistory(c: Ctx): HistoryOut {
       exitLatest: null,
     };
   }
-  const fullHistory = agg.some((s) => s.sinceListing);
+  const fullHistory = agg.some((s) => s.sinceListing && s.candles.length);
   const closest = agg
     .map((s) => ({ s, ...closestApproach(s, b, pc, opts.now) }))
     .sort((x, y) => x.distance - y.distance)[0];
@@ -268,7 +275,7 @@ function checkExitHistory(c: Ctx): HistoryOut {
     ? [
         {
           kind: "range",
-          source: closest.s.label,
+          source: displayName(closest.s.label),
           from: closest.candle.t,
           to: closest.candle.t + closest.s.resolutionMs,
           low: closest.candle.l,
@@ -278,32 +285,37 @@ function checkExitHistory(c: Ctx): HistoryOut {
         },
       ]
     : [];
-  if (!fullHistory) {
-    const from = Math.min(...[...agg, ...venue].map((s) => s.coverage?.from ?? opts.now));
-    return {
-      result: {
-        id: "exit_history",
-        status: "inconclusive",
-        title,
-        summary: `${p.exit.text} did not trade since ${utc(from, false)}; older history was not available.`,
-        evidence,
-      },
-      exitLatest: null,
-    };
-  }
-  const doubt = otherReadingTraded(c, p.exit, opts.now) ?? sinceLastCandle(c, p.exit, opts.now) ?? beforeListing(c, opts.now);
-  if (doubt) return { result: { id: "exit_history", status: "inconclusive", title, summary: doubt, evidence }, exitLatest: null };
+  const inconclusive = (summary: string): HistoryOut => ({ result: { id: "exit_history", status: "inconclusive", title, summary, evidence }, exitLatest: null });
+  const misread = otherReadingTraded(c, p.exit, opts.now);
+  if (misread) return inconclusive(misread);
+  // The card's own exchange, with its whole daily history, is the only witness that can say "never".
+  const venueNever = neverOnVenue(c, p.exit, opts.now);
   const coinName = c.data.coin?.name ?? p.symbol?.base ?? "this coin";
-  return {
-    result: {
-      id: "exit_history",
-      status: "fail",
-      title,
-      summary: `CoinGecko never recorded ${coinName} at ${p.exit.text}${closest ? ` (closest: ${fmtPct(closest.distance)} away)` : ""}.`,
-      evidence,
-    },
-    exitLatest: null,
-  };
+  const cg = fullHistory ? `CoinGecko never recorded ${coinName} at ${p.exit.text}${closest ? ` (closest: ${fmtPct(closest.distance)} away)` : ""}` : null;
+  if (venueNever) {
+    return { result: { id: "exit_history", status: "fail", title, summary: `${venueNever}${cg ? `; ${cg.charAt(0).toLowerCase()}${cg.slice(1)}` : ""}.`, evidence }, exitLatest: null };
+  }
+  if (!cg) {
+    const from = Math.min(...[...agg, ...venue].map((s) => s.coverage?.from ?? opts.now));
+    return inconclusive(`${p.exit.text} did not trade since ${utc(from, false)}; older history was not available.`);
+  }
+  const doubt = sinceLastCandle(c, p.exit, opts.now) ?? beforeListing(c, opts.now);
+  if (doubt) return inconclusive(doubt);
+  return inconclusive(`${cg}. One exchange's wick can reach past CoinGecko's price, and this exchange's own history is not available, so it is not counted.`);
+}
+
+/**
+ * "Never traded" is a contradiction only on the card's own exchange: its daily candles since
+ * listing hold every wick that exchange printed. Returns the sentence when that history has no
+ * candle within the venue's outer band before `before`, null when it cannot say.
+ */
+function neverOnVenue(c: Ctx, price: Printed, before: number): string | null {
+  const full = c.venue.filter((s) => s.sinceListing && s.candles.length);
+  if (!full.length) return null;
+  if (latestAcross(full, band(price), c.pc, before, "outer")) return null;
+  const first = Math.min(...full.map((s) => s.candles[0]!.t));
+  const name = SOURCE_NAME[full[0]!.source] ?? full[0]!.source;
+  return `${name} never traded ${c.data.venue?.symbol ?? "this contract"} at ${price.text} (its daily candles since ${utc(first, false)})`;
 }
 
 /**
@@ -325,16 +337,28 @@ function otherReadingTraded(c: Ctx, price: Printed, before: number): string | nu
  * within the move the market could make in the time not covered: 2% plus 10% per hour.
  */
 function sinceLastCandle(c: Ctx, price: Printed, now: number): string | null {
-  const recent = c.all.filter((s) => s.candles.length && s.coverage).sort((a, b) => b.coverage!.to - a.coverage!.to)[0];
+  // Candles, not 5-minute samples: a spike between two samples is invisible to them.
+  const recent = c.all.filter((s) => !s.points && s.candles.length && s.coverage).sort((a, b) => b.coverage!.to - a.coverage!.to)[0];
   if (!recent) return null;
   const last = recent.candles[recent.candles.length - 1]!;
   const gap = Math.max(0, now - recent.coverage!.to);
   const room = Math.min(0.5, 0.02 + (0.1 * gap) / HOUR);
   const f = c.pc.factor(recent, last.t);
+  // Samples after the last candle can only widen the range the price is known to have reached.
+  let low = last.l;
+  let high = last.h;
+  for (const s of c.all.filter((x) => x.points && x.source === recent.source)) {
+    for (const p of s.candles) {
+      if (p.t >= recent.coverage!.to) {
+        low = Math.min(low, p.l);
+        high = Math.max(high, p.h);
+      }
+    }
+  }
   const lo = (price.value - price.halfStep) * f;
   const hi = (price.value + price.halfStep) * f;
-  if (hi < last.l * (1 - room) || lo > last.h * (1 + room)) return null;
-  return `${price.text} is beyond every candle so far, but the latest data is from ${utc(recent.coverage!.to)} (${displayName(recent.label)}) and the market could have reached it since.`;
+  if (hi < low * (1 - room) || lo > high * (1 + room)) return null;
+  return `${price.text} is beyond every candle so far, but the latest candle ends at ${utc(recent.coverage!.to)} (${displayName(recent.label)}) and the market could have reached it since.`;
 }
 
 /**
@@ -342,8 +366,9 @@ function sinceLastCandle(c: Ctx, price: Printed, now: number): string | null {
  * for a coin listed less than a year ago a price outside its history is not ruled out.
  */
 function beforeListing(c: Ctx, now: number): string | null {
-  const full = c.agg.find((s) => s.sinceListing && s.candles.length);
+  const full = c.agg.find((s) => s.sinceListing);
   if (!full) return null;
+  if (!full.candles.length) return "CoinGecko returned no history for this coin, so an older price cannot be ruled out.";
   const first = full.candles[0]!.t;
   if (now - first >= 365 * DAY) return null;
   return `CoinGecko's prices for this coin start on ${utc(first, false)}. Perps can trade before a listing, so an earlier price cannot be ruled out.`;
@@ -378,32 +403,32 @@ function checkEntryBeforeExit(c: Ctx, exitLatest: Episode | null): { result: Che
     };
   }
   const near = later(venue.length ? latestAcross(venue, b, pc, ref, "outer") : null, agg.length ? latestAcross(agg, b, pc, ref, "outer") : null);
-  if (near || !agg.some((s) => s.sinceListing)) {
+  const inconclusive = (summary: string, evidence: Evidence[] = []) => ({
+    result: { id: "entry_before_exit" as const, status: "inconclusive" as const, title, summary, evidence },
+    entry: null,
+  });
+  if (near) {
+    return inconclusive(`${p.entry.text} came within ${fmtPct(near.distance)} of the market before the exit, but not inside a candle.`, [rangeEvidence(near, c.all, p.entry, pc)]);
+  }
+  const misread = otherReadingTraded(c, p.entry, ref);
+  if (misread) return inconclusive(misread);
+  // As for the exit: only the card's own exchange, with its whole history, can say "never".
+  const venueNever = neverOnVenue(c, p.entry, ref);
+  if (venueNever) {
     return {
       result: {
         id: "entry_before_exit",
-        status: "inconclusive",
+        status: "fail",
         title,
-        summary: near
-          ? `${p.entry.text} came within ${fmtPct(near.distance)} of the market before the exit, but not inside a candle.`
-          : `${p.entry.text} was not found before the exit in the history that was available.`,
-        evidence: near ? [rangeEvidence(near, c.all, p.entry, pc)] : [],
+        summary: `${venueNever} before the exit price ${p.exit!.text} was last seen (${describeEpisode(exitLatest)}).`,
+        evidence: [],
       },
       entry: null,
     };
   }
-  const doubt = otherReadingTraded(c, p.entry, ref) ?? beforeListing(c, c.opts.now);
-  if (doubt) return { result: { id: "entry_before_exit", status: "inconclusive", title, summary: doubt, evidence: [] }, entry: null };
-  return {
-    result: {
-      id: "entry_before_exit",
-      status: "fail",
-      title,
-      summary: `${p.entry.text} never traded before the exit price ${p.exit!.text} was last seen (${describeEpisode(exitLatest)}).`,
-      evidence: [],
-    },
-    entry: null,
-  };
+  return inconclusive(
+    `${p.entry.text} was not found before the exit in CoinGecko's history. One exchange's wick can reach past CoinGecko's price, and this exchange's own history is not available, so it is not counted.`,
+  );
 }
 
 type HypStatus = WindowStatus | "before";
@@ -418,7 +443,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   const { card, p, pc, venue, agg, opts } = c;
   const skip = (summary: string): PrintedTimeOut => ({ result: { id: "printed_time", status: "skipped", title, summary, evidence: [] }, fits: [] });
   if (!card.datetimeText) return skip("No date on the card.");
-  const readings = cardTimeHypotheses(card.datetimeText, card.timezoneText, opts.postSeenAt ?? opts.now, opts.postSeenAt != null);
+  const readings = cardTimeHypotheses(card.datetimeText, card.timezoneText, opts.now, opts.postSeenAt);
   if (!readings) return skip(`Could not read a date from “${card.datetimeText}”.`);
   if (!p.exit) return skip("No price to compare at that time.");
   if (!venue.length && !agg.length) return skip("No price history was available.");
@@ -497,7 +522,8 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
     return pass(
       `At “${dt}”${yearNote(exitFits)} the market was at ${p.exit.text} if the card's time zone is ${zones(exitFits)}.${tzNote}`,
       evidenceAt(exitFits[0]!, exitBand, p.exit),
-      exitFits.map((r) => r.h),
+      // A printed day is not an exit time; only a printed minute can anchor the liquidation path.
+      parsed.precision === "day" ? [] : exitFits.map((r) => r.h),
     );
   }
   const closedBefore = rows.filter((r) => r.exit.s === "before");
@@ -548,6 +574,25 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   }
   const which = venue.length ? `${SOURCE_NAME[venue[0]!.source]} candles` : "CoinGecko candles";
   const years = parsed.candidates[0]?.year == null ? ` in ${[...new Set(hyps.map((h) => h.parts.year))].join(", ")}` : "";
+  if (parsed.candidates.some((d) => d.year == null)) {
+    const older = olderYearPossible(c, parsed.candidates, hyps, exitBand, entryBand);
+    if (older !== false) {
+      return {
+        result: {
+          id: "printed_time",
+          status: "inconclusive",
+          title,
+          summary:
+            `At “${dt}” the market was at neither the entry nor the exit price in any time zone${years} (${which}). ` +
+            (older === null
+              ? "The card prints no year and older years could not be checked, so it is not counted."
+              : `The card prints no year, and the prices fit ${older}, so it is not counted.`),
+          evidence,
+        },
+        fits: [],
+      };
+    }
+  }
   if (!SHARE_TIME_APPS.test(card.platform ?? "")) {
     // Some apps print when the position was opened, and an averaged entry need not have traded at
     // that minute: only apps known to print the share time can contradict their own clock.
@@ -572,6 +617,37 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
     },
     fits: [],
   };
+}
+
+/**
+ * A printed date without a year was read in the three latest years. Could it be older? The coin's
+ * candles since listing answer cheaply: a year is possible when, on that month and day (a day either
+ * side for the time zones), the exit or the entry price was within the wide band. Returns the
+ * first such year, false when every older year is ruled out, null when there is no history to ask.
+ */
+function olderYearPossible(c: Ctx, dates: { year: number | null; month: number; day: number }[], hyps: TimeHypothesis[], exitBand: Band, entryBand: Band | null): number | null | false {
+  const full = c.agg.find((s) => s.sinceListing && s.candles.length);
+  if (!full) return null;
+  const firstYear = new Date(full.candles[0]!.t).getUTCFullYear();
+  for (const d of dates.filter((x) => x.year == null)) {
+    const tried = hyps.filter((h) => h.parts.month === d.month && h.parts.day === d.day).map((h) => h.parts.year!);
+    const oldestTried = tried.length ? Math.min(...tried) : new Date(c.opts.now).getUTCFullYear() + 1;
+    for (let y = oldestTried - 1; y >= firstYear; y--) {
+      const day = Date.UTC(y, d.month - 1, d.day);
+      if (Number.isNaN(day) || new Date(day).getUTCDate() !== d.day) continue;
+      const from = day - DAY - 14 * HOUR;
+      const to = day + 2 * DAY + 12 * HOUR;
+      for (const candle of full.candles) {
+        if (candle.t + full.resolutionMs <= from || candle.t >= to) continue;
+        const f = c.pc.factor(full, candle.t);
+        const outer = toleranceFor(full, candle).outer + c.pc.extraTol(full);
+        for (const b of [exitBand, entryBand]) {
+          if (b && distance(b, candle, f) <= outer) return y;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function checkLiqPath(c: Ctx, fits: TimeHypothesis[]): CheckResult {
@@ -617,16 +693,18 @@ function checkLiqPath(c: Ctx, fits: TimeHypothesis[]): CheckResult {
   const evidence: Evidence[] = [{ kind: "note", text: `Liquidation level: ${levelText}.` }];
   if (evaluated.every((e) => e.crossed)) {
     const first = evaluated[0]!;
-    // A contradiction needs the card's own level on an isolated position, crossed beyond doubt.
-    // The formula ignores margin added later, so on its own it only warns.
-    const contradiction = card.marginMode === "isolated" && printed != null && evaluated.every((e) => e.clearly);
+    // Never a contradiction on its own: margin can be added or removed during the trade, funding
+    // moves an isolated level, and the entry time is inferred. It is shown as a warning.
+    const clearly = card.marginMode === "isolated" && printed != null && evaluated.every((e) => e.clearly);
     return {
       id: "liq_path",
-      status: contradiction ? "fail" : "warn",
+      status: "warn",
       title,
       summary:
         `Between entry and exit the price went past ${levelText}${first.at ? ` (${utc(first.at)}, ${displayName(first.label ?? "")})` : ""}. ` +
-        (contradiction ? "An isolated position would have been liquidated." : "Unless margin was added, the position would have been liquidated."),
+        (clearly
+          ? "An isolated position would have been liquidated there unless margin was added during the trade."
+          : "Unless margin was added, the position would have been liquidated."),
       evidence,
     };
   }
@@ -747,7 +825,12 @@ export function runChecks(card: CardFields, data: MarketData, opts: CheckOptions
     }
   }
 
-  const { verdict, reasons } = decideVerdict(checks);
+  let { verdict, reasons } = decideVerdict(checks);
+  if (verdict === "no_contradictions" && data.coin?.confidence === "ambiguous") {
+    // A pass against what may be the wrong coin proves nothing.
+    verdict = "not_enough_data";
+    reasons = [checks.find((ch) => ch.id === "coin")!.summary];
+  }
   const used = new Set<string>();
   for (const s of c.all) used.add(SOURCE_NAME[s.source] ?? s.source);
   const entryBefore = fresh.exitRef && p.entry ? checkEntryRef(c, fresh.exitRef) : null;

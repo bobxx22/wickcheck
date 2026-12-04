@@ -50,11 +50,40 @@ describe("edited cards", () => {
 });
 
 describe("closed trades and contract types", () => {
-  const closed = card({ symbol: "SOLUSDT", side: "long", leverage: "20x", entryPrice: "100.00", exitPrice: "110.00", exitPriceLabel: "close", positionStatus: "closed" });
+  const closed = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "20x", entryPrice: "100.00", exitPrice: "110.00", exitPriceLabel: "close", positionStatus: "closed" });
 
-  it("allows fees and funding on a closed trade", () => {
+  it("allows fees, and does not count what weeks of funding could explain", () => {
     expect(run({ ...closed, pnlPercent: "+193.40%" }).math.status).toBe("pass");
-    expect(run({ ...closed, pnlPercent: "+150.00%" }).math.status).toBe("fail");
+    // 2.5% of the position's value below gross: a month of bull-market funding.
+    expect(run({ ...closed, pnlPercent: "+150.00%" }).math.status).toBe("inconclusive");
+    expect(run({ ...closed, pnlPercent: "+100.00%" }).math.status).toBe("fail");
+    expect(run({ ...closed, pnlPercent: "+260.00%" }).math.status).toBe("fail");
+  });
+
+  it("does not count a live DEX position's borrow fees", () => {
+    const jup = card({ platform: "Jupiter", symbol: "SOL-PERP", side: "long", leverage: "10.00x", entryPrice: "150.00", exitPrice: "165.00", exitPriceLabel: "mark", positionStatus: "open" });
+    expect(run({ ...jup, pnlPercent: "+92.90%" }).math.status).toBe("inconclusive");
+    expect(run({ ...jup, pnlPercent: "+120.00%" }).math.status).toBe("fail");
+  });
+
+  it("compares either sign when the card prints none", () => {
+    const loss = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "10x", entryPrice: "10.00", exitPrice: "9.50", positionStatus: "open" });
+    expect(run({ ...loss, pnlPercent: "50.00%" }).math.status).toBe("pass");
+    expect(run({ ...loss, pnlPercent: "−50.00%" }).math.status).toBe("pass");
+    expect(run({ ...loss, pnlPercent: "+50.00%" }).math.status).toBe("fail");
+  });
+
+  it("does not count a smaller percent on a card with no exchange (account-margin ROI)", () => {
+    const cropped = card({ symbol: "SOL-PERP", side: "long", leverage: "10x", entryPrice: "140.00", exitPrice: "147.00", pnlPercent: "+25.00%", positionStatus: "open" });
+    expect(run(cropped).math.status).toBe("inconclusive");
+    expect(run({ ...cropped, pnlPercent: "+95.00%" }).math.status).toBe("fail");
+  });
+
+  it("uses the coin-margined formula for every inverse contract name", () => {
+    for (const symbol of ["DOTUSD", "BNBUSD Perpetual", "XBTUSD", "BTC-PERPETUAL", "BTCUSD_250627", "BTCUSD-27JUN25", "BTCUSDZ25", "BTCUSD Quarterly 0627"]) {
+      const inv = card({ platform: "Bybit", symbol, side: "short", leverage: "20x", entryPrice: "600.00", exitPrice: "570.00", pnlPercent: "+105.26%", positionStatus: "open" });
+      expect(run(inv).math.status, symbol).toBe("pass");
+    }
   });
 
   it("allows the fees a perp DEX takes from a live position, but not a higher percent", () => {
@@ -69,9 +98,10 @@ describe("closed trades and contract types", () => {
   });
 
   it("accepts the inverse formula for coin-margined contracts only", () => {
-    const inv = card({ side: "long", leverage: "10x", entryPrice: "50,000", exitPrice: "55,000", pnlPercent: "+90.91%", positionStatus: "open" });
+    const inv = card({ platform: "Bybit", side: "long", leverage: "10x", entryPrice: "50,000", exitPrice: "55,000", pnlPercent: "+90.91%", positionStatus: "open" });
     expect(run({ ...inv, symbol: "BTCUSD" }).math.status).toBe("pass");
-    expect(run({ ...inv, symbol: "BTCUSDT" }).math.status).toBe("fail");
+    expect(run({ ...inv, symbol: "BTCUSDT" }).math.status).not.toBe("pass");
+    expect(run({ ...inv, symbol: "BTCUSDT", pnlPercent: "+120.00%" }).math.status).toBe("fail");
   });
 
   it("skips Phoenix cards, whose percent is on account margin", () => {
@@ -102,6 +132,24 @@ describe("the amount check does not accuse what fees or units explain", () => {
   it("only warns on opposite signs that are within the fees, and fails beyond them", () => {
     expect(run({ ...tiny, margin: "100.00", pnlPercent: "+0.05%", pnlAmount: "-0.03" }).amount.status).toBe("warn");
     expect(run({ ...sample(0), pnlAmount: "-28.4610" }).amount.status).toBe("fail");
+  });
+
+  it("only warns when margin was topped up on an isolated position", () => {
+    // ROE on the 300 initial margin, Margin column 1,800 after a top-up: size x price / margin is 16.8, not 100.
+    const topped = card({ platform: "Binance", symbol: "BTCUSDT Perp", side: "long", leverage: "100x", marginMode: "isolated", entryPrice: "60,000.0", exitPrice: "60,600.0", exitPriceLabel: "mark", pnlPercent: "+100.00%", pnlAmount: "+300.00", margin: "1,800.00", positionSize: "0.500", positionStatus: "open" });
+    expect(run(topped).amount.status).toBe("warn");
+  });
+
+  it("only warns on amounts in coins, in USD value of a coin margin, or in unknown units", () => {
+    expect(run({ ...sample(0), pnlAmount: "+28.4610 BTC" }).amount.status).not.toBe("fail");
+    expect(run({ ...sample(0), pnlAmount: "+28.4610", pnlCurrency: "SOL" }).amount.status).not.toBe("fail");
+    expect(run({ ...sample(3), symbol: "BTCUSD", margin: "0.0050", pnlPercent: "+24.69%", pnlAmount: "+74.07", pnlCurrency: "USD" }).amount.status).not.toBe("fail");
+    // A thousand times off looks like a unit, not an edit.
+    expect(run({ ...sample(0), pnlAmount: "+28461.0" }).amount.status).toBe("warn");
+  });
+
+  it("still fails an inflated dollar amount", () => {
+    expect(run({ ...sample(1), pnlAmount: "+642.990" }).amount.status).toBe("fail");
   });
 });
 

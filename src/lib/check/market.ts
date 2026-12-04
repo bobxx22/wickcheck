@@ -78,10 +78,14 @@ export function latestEpisode(
   ctx: PriceContext,
   before: number,
   kind: keyof Tol = "inner",
+  shadows: { from: number; to: number }[] = [],
 ): Episode | null {
   const cs = series.candles;
   const res = series.resolutionMs;
+  // Candles lying inside a finer series' coverage are that series' to answer for.
+  const shadowed = (c: Candle) => shadows.some((s) => s.from <= c.t && c.t + res <= s.to);
   const hit = (c: Candle) => {
+    if (shadowed(c)) return null;
     const d = distance(band, c, ctx.factor(series, c.t));
     return d <= tolOf(series, c, ctx, kind) ? d : null;
   };
@@ -129,7 +133,10 @@ export function latestAcross(
   kind: keyof Tol = "inner",
 ): Episode | null {
   const eps = seriesList
-    .map((s) => latestEpisode(s, band, ctx, before, kind))
+    .map((s) => {
+      const finer = seriesList.filter((f) => !f.points && f.coverage && f.resolutionMs < s.resolutionMs).map((f) => f.coverage!);
+      return latestEpisode(s, band, ctx, before, kind, finer);
+    })
     .filter((e): e is Episode => e != null)
     .sort((a, b) => b.end - a.end || a.resolutionMs - b.resolutionMs);
   const top = eps[0];

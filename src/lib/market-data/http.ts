@@ -78,13 +78,32 @@ export async function getJson<T>(
   }
 }
 
-/** Run a fetch through the cache. */
-export async function cached<T>(cache: Cache | undefined, key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
-  if (cache) {
-    const hit = await cache.get<T>(key);
-    if (hit !== undefined) return hit;
-  }
-  const value = await load();
-  if (cache) await cache.set(key, value, ttlMs);
-  return value;
+/** Loads in progress, per cache, so identical requests made at the same moment share one answer. */
+const inFlight = new WeakMap<Cache, Map<string, Promise<unknown>>>();
+
+/**
+ * Run a fetch through the cache. Identical loads running at the same moment share one request, and
+ * a value that `keep` rejects (an empty or failed answer) is returned but not stored. Errors are
+ * never stored.
+ */
+export async function cached<T>(cache: Cache | undefined, key: string, ttlMs: number, load: () => Promise<T>, keep: (value: T) => boolean = () => true): Promise<T> {
+  if (!cache) return load();
+  const hit = await cache.get<T>(key);
+  if (hit !== undefined) return hit;
+  let running = inFlight.get(cache);
+  if (!running) inFlight.set(cache, (running = new Map()));
+  const pending = running.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+  const jobs = running;
+  const task = (async () => {
+    try {
+      const value = await load();
+      if (keep(value)) await cache.set(key, value, ttlMs);
+      return value;
+    } finally {
+      jobs.delete(key);
+    }
+  })();
+  jobs.set(key, task);
+  return task;
 }
