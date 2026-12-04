@@ -82,10 +82,13 @@ describe("chooseCoin", () => {
     expect(chooseCoin([big, small], [0.5, 0.52])!.confidence).toBe("ambiguous");
   });
 
-  it("does not rule out a coin that has no price data", () => {
+  it("does not claim the price settled it when the other coin has no data at all", () => {
     const known = row("known", 2.2, 2e9);
     const blank: CoinRow = { id: "blank", symbol: "x", name: "blank", current_price: null, market_cap: null, ath: null, atl: null };
-    expect(chooseCoin([known, blank], [2.3])!.confidence).toBe("ambiguous");
+    // Not "price": the blank coin was never ruled out by its price. It is outweighed by size.
+    expect(chooseCoin([known, blank], [2.3])!.confidence).toBe("market_cap");
+    // A small coin with no data at all does not outweigh anything.
+    expect(chooseCoin([row("small", 2.2, 0), blank], [2.3])!.confidence).toBe("ambiguous");
   });
 
   it("asks rather than pick a large coin whose range never held the card's prices", () => {

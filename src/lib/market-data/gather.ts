@@ -82,6 +82,8 @@ export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | 
  */
 function dominates(a: CoinRow, b: CoinRow): boolean {
   const known = (x: number | null | undefined): x is number => x != null && x > 0;
+  // A token with no price, market cap or volume at all cannot be checked against anyway.
+  if (!known(b.market_cap) && !known(b.total_volume) && !known(b.current_price)) return known(a.market_cap) || known(a.total_volume);
   if (known(b.market_cap)) return known(a.market_cap) && a.market_cap >= 10 * b.market_cap;
   if (b.total_volume === 0) return known(a.total_volume) || known(a.market_cap);
   if (known(b.total_volume)) return known(a.total_volume) && a.total_volume >= 10 * b.total_volume;
