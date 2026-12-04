@@ -50,7 +50,10 @@ export function plausibleFor(r: CoinRow, cardPrices: number[]): boolean {
  */
 export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | null {
   if (!rows.length) return null;
-  const sorted = [...rows].sort((a, b) => (b.market_cap ?? 0) - (a.market_cap ?? 0));
+  // Coins with data first: a token with no price, market cap or volume can make the choice
+  // ambiguous, but is never the one picked when another coin has data.
+  const hasData = (r: CoinRow) => [r.current_price, r.market_cap, r.total_volume].some((x) => x != null && x > 0);
+  const sorted = [...rows].sort((a, b) => Number(hasData(b)) - Number(hasData(a)) || (b.market_cap ?? 0) - (a.market_cap ?? 0));
   const alternatives = sorted.slice(0, 8).map((r) => ({ id: r.id, name: r.name, price: r.current_price, marketCap: r.market_cap, plausible: plausibleFor(r, cardPrices) }));
   const pick = (r: CoinRow, confidence: CoinChoice["confidence"]): CoinChoice => ({
     id: r.id,
@@ -60,8 +63,9 @@ export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | 
     alternatives,
   });
   const fits = sorted.filter((r) => plausibleFor(r, cardPrices));
-  if (sorted.length === 1) return pick(sorted[0]!, fits.length ? "only" : "ambiguous");
-  if (fits.length === 1) return pick(fits[0]!, "price");
+  if (sorted.length === 1) return pick(sorted[0]!, fits.length && hasData(sorted[0]!) ? "only" : "ambiguous");
+  // "By price" needs a price: a single fit with no data at all settles nothing.
+  if (fits.length === 1) return pick(fits[0]!, hasData(fits[0]!) ? "price" : "ambiguous");
   if (fits.length === 0) return pick(sorted[0]!, "ambiguous");
   const [a] = fits as [CoinRow];
   if (!fits.slice(1).every((b) => dominates(a, b))) return pick(a, "ambiguous");
@@ -271,16 +275,23 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
       const s = spans.get(key) ?? { from: Infinity, to: -Infinity };
       spans.set(key, { from: Math.min(s.from, h.start - 10 * MINUTE), to: Math.max(s.to, h.end + 10 * MINUTE) });
     }
-    // At most 8 spans, newest first: one CoinGecko range call each, and minute candles only within
-    // about a year (BingX keeps 368 days; older readings are judged on the daily history).
-    const ordered = [...spans.values()].sort((x, y) => y.from - x.from).slice(0, 8);
-    if (spans.size > ordered.length) notes.push(`Only the ${ordered.length} latest readings of the printed date were fetched.`);
+    // At most 8 spans: the newest readings from now and the newest from the user's post time, taken
+    // in turn, so the readings a post time adds are not the ones dropped. One CoinGecko range call
+    // each; minute candles on BingX only within about a year (it keeps 368 days; older readings are
+    // judged on its daily history). Bybit and Phoenix keep minutes for years.
+    const all = [...spans.values()].sort((x, y) => y.from - x.from);
+    const fromPost = opts.postSeenAt != null ? all.filter((s) => s.from <= opts.postSeenAt! + DAY) : [];
+    const ordered: { from: number; to: number }[] = [];
+    for (let i = 0; ordered.length < 8 && (i < all.length || i < fromPost.length); i++) {
+      for (const s of [all[i], fromPost[i]]) if (s && !ordered.includes(s) && ordered.length < 8) ordered.push(s);
+    }
+    if (spans.size > ordered.length) notes.push(`Only ${ordered.length} of ${spans.size} readings of the printed date were fetched.`);
     for (const raw of ordered) {
       const span = { from: floorMin(raw.from), to: Math.min(nowMin, floorMin(raw.to) + MINUTE) };
       if (coin && deps.coingecko && hourly?.coverage && span.from < hourly.coverage.from + HOUR) {
         tasks.push(safe("CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, span.to + HOUR)).then((s) => s && aggregate.push(s)));
       }
-      if (venue && span.from > now - 400 * DAY) {
+      if (venue && (venue.id !== "bingx" || span.from > now - 400 * DAY)) {
         tasks.push(venueCandles("1m", span.from, span.to).then(addVenue));
       }
     }

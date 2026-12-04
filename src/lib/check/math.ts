@@ -30,8 +30,12 @@ interface Allowance {
  */
 const GREY = {
   open: { absPp: 0.5, rel: 0.03, belowPerLev: 1.0, abovePerLev: 0 },
-  closed: { absPp: 0.5, rel: 0.03, belowPerLev: 3.0, abovePerLev: 1.5 },
+  // Funding received over weeks at 0.1% per 8 h comes to about 6% of the position's value.
+  closed: { absPp: 0.5, rel: 0.03, belowPerLev: 3.0, abovePerLev: 6.0 },
 } as const;
+
+/** Perp DEXes that take opening and borrow fees out of a live position's PnL. */
+const PERP_DEX = /jupiter|\bjup\b|gmx|gains|gtrade|flash|adrena|drift/i;
 
 /** ROI in percent over the whole rounding interval of entry and exit: [min, max]. */
 export function roiRange(side: Side, lev: number, entry: Printed, exit: Printed, inverse = false): [number, number] {
@@ -98,32 +102,48 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
     };
   }
 
+  const inversePossible = p.symbol?.maybeInverse === true || (p.pnlCurrency != null && !/^(?:USDT|USDC|USD|US\$|\$)$/i.test(p.pnlCurrency.trim()));
   const windowsFor = (e: Printed, x: Printed) => {
     const out = [roiRange(side, lev, e, x)];
-    // Coin-margined contracts ("BTCUSD", "BNBUSD 永续", "BTC-PERPETUAL") compute ROI on the exit price.
-    if (p.symbol?.maybeInverse) out.push(roiRange(side, lev, e, x, true));
+    // Coin-margined contracts ("BTCUSD", "BNBUSD 永续", "BTC Quarterly", a PnL printed in coins)
+    // compute ROI on the exit price.
+    if (inversePossible) out.push(roiRange(side, lev, e, x, true));
     return out;
   };
   const candidates = windowsFor(entry, exit);
   // Without a printed sign, a loss shown only in red reads as a gain: either sign is compared.
-  const [pLo, pHi] = interval(pct);
-  const printed: [number, number][] = pct.signed ? [[pLo, pHi]] : [[pLo, pHi], [-pHi, -pLo]];
-  const fit = (a: Allowance, windows = candidates) => {
-    let best = { gap: Infinity, window: [0, 0] as [number, number] };
-    for (const [lo, hi] of windows) {
+  const readingsOf = (q: Printed): [number, number][] => {
+    const [lo, hi] = interval(q);
+    return q.signed ? [[lo, hi]] : [[lo, hi], [-hi, -lo]];
+  };
+  const printed = readingsOf(pct);
+  const fit = (a: Allowance, windows = candidates, readings = printed) => {
+    let best = { gap: Infinity, window: [0, 0] as [number, number], index: 0, below: false };
+    windows.forEach(([lo, hi], index) => {
       const mid = (lo + hi) / 2;
       const wLo = lo - (a.absPp + a.rel * Math.abs(mid) + a.belowPerLev * lev);
       const wHi = hi + (a.absPp + a.rel * Math.abs(mid) + a.abovePerLev * lev);
-      for (const [qLo, qHi] of printed) {
+      for (const [qLo, qHi] of readings) {
         const gap = qHi < wLo ? wLo - qHi : qLo > wHi ? qLo - wHi : 0;
-        if (gap < best.gap) best = { gap, window: [wLo, wHi] };
+        if (gap < best.gap) best = { gap, window: [wLo, wHi], index, below: qHi < wLo };
       }
-    }
+    });
     return best;
   };
   const strict = fit(p.isOpen ? FEES.open : FEES.closed);
+  // When only the coin-margined window fits, quote that formula.
+  const inversePoint = side === "long" ? (1 - entry.value / exit.value) * lev * 100 : (entry.value / exit.value - 1) * lev * 100;
+  const shown = strict.gap === 0 && strict.index === 1 ? inversePoint : point;
   const evidence = [
-    { kind: "formula" as const, text: formula },
+    {
+      kind: "formula" as const,
+      text:
+        shown === point
+          ? formula
+          : side === "long"
+            ? `(1 − ${entry.text} ÷ ${exit.text}) × ${fmtSig(lev)} × 100 = ${signed(inversePoint)}% (coin-margined)`
+            : `(${entry.text} ÷ ${exit.text} − 1) × ${fmtSig(lev)} × 100 = ${signed(inversePoint)}% (coin-margined)`,
+    },
     {
       kind: "note" as const,
       text:
@@ -132,49 +152,49 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
     },
   ];
   const made = `a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} makes ${signed(point)}%`;
+  const inconclusive = (summary: string): CheckResult => ({ id: "math", status: "inconclusive", title, summary: `The card shows ${pct.text}; ${made}. ${summary}`, evidence });
   if (strict.gap === 0) {
-    return { id: "math", status: "pass", title, summary: `${pct.text} matches a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} (${signed(point)}%).`, evidence };
+    return { id: "math", status: "pass", title, summary: `${pct.text} matches a ${fmtSig(lev)}x ${side} from ${entry.text} to ${exit.text} (${signed(shown)}%).`, evidence };
   }
   if (fit(p.isOpen ? GREY.open : GREY.closed).gap === 0) {
-    return {
-      id: "math",
-      status: "inconclusive",
-      title,
-      summary:
-        `The card shows ${pct.text}; ${made}. ` +
-        (p.isOpen
-          ? "The difference fits the opening and borrow fees a perp DEX takes from a live position, so it is not counted."
-          : "The difference fits the funding of a long hold, so it is not counted."),
-      evidence,
-    };
+    return inconclusive(
+      p.isOpen
+        ? "The difference fits the opening and borrow fees a perp DEX takes from a live position, so it is not counted."
+        : "The difference fits the funding of a long hold, so it is not counted.",
+    );
   }
-  // A price typed in another number format ("7,002" for 7.002 on a card that uses dots) is read a
+  // Costs that grow with time only pull a result down: funding paid on a closed trade has no cap,
+  // and a perp DEX keeps taking borrow fees from a live position. Below the formula (down to a
+  // total loss), such a card is not accused; above it, or with the wrong sign beyond that, it is.
+  const costsGrow = !p.isOpen || (platform != null && PERP_DEX.test(platform));
+  if (costsGrow && strict.below && printed.some(([qLo]) => qLo >= -100)) {
+    return inconclusive(
+      p.isOpen
+        ? "This exchange takes borrow fees from a live position as long as it is held, which can explain a lower percent, so it is not counted."
+        : "Funding paid over a long hold has no fixed limit and can explain a lower percent, so it is not counted.",
+    );
+  }
+  // A number typed in another format ("7,002" for 7.002 on a card that uses dots) is read a
   // thousand times off; if the other reading adds up, the field is in doubt, not the card.
   const altEntry = alternateReading(entry, p.decimalSep);
   const altExit = alternateReading(exit, p.decimalSep);
-  for (const [e, x] of [
-    [altEntry, exit],
-    [entry, altExit],
-    [altEntry, altExit],
+  const altPct = alternateReading(pct, p.decimalSep);
+  for (const [e, x, q] of [
+    [altEntry, exit, pct],
+    [entry, altExit, pct],
+    [altEntry, altExit, pct],
+    [entry, exit, altPct],
   ] as const) {
-    if (e && x && fit(p.isOpen ? GREY.open : GREY.closed, windowsFor(e, x)).gap === 0) {
-      return {
-        id: "math",
-        status: "inconclusive",
-        title,
-        summary: `The card shows ${pct.text}; ${made}. Read with the other decimal separator (${e === entry ? x.text : e.text} as ${fmtSig(e === entry ? x.value : e.value)}), the numbers add up: check that field.`,
-        evidence,
-      };
+    if (e && x && q && fit(p.isOpen ? GREY.open : GREY.closed, windowsFor(e, x), readingsOf(q)).gap === 0) {
+      const changed = e !== entry ? e : x !== exit ? x : q;
+      return inconclusive(`Read with the other decimal separator (${changed.text} as ${fmtSig(changed.value)}), the numbers add up: check that field.`);
     }
   }
-  if (!platform && Math.sign(pct.value) === Math.sign(point) && Math.abs(pct.value) < Math.abs(point)) {
-    return {
-      id: "math",
-      status: "inconclusive",
-      title,
-      summary: `The card shows ${pct.text}; ${made}. Apps that divide PnL by the whole account's margin print a smaller percent like this, and the card shows no exchange, so it is not counted.`,
-      evidence,
-    };
+  // An app that divides PnL by the whole account's margin prints a smaller percent with the same
+  // sign; a loss shown only in red may carry no sign at all.
+  const sameSign = !pct.signed || Math.sign(pct.value) === Math.sign(point);
+  if (!platform && sameSign && Math.abs(pct.value) < Math.abs(point)) {
+    return inconclusive("Apps that divide PnL by the whole account's margin print a smaller percent like this, and the card shows no exchange, so it is not counted.");
   }
   return { id: "math", status: "fail", title, summary: `The card shows ${pct.text}, but ${made}.`, evidence };
 }
@@ -194,17 +214,10 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
   // margin × ROI is how exchanges define ROI, so it is the first choice.
   if (p.margin && p.pct) {
     const [mLo, mHi] = interval(p.margin);
-    let [rLo, rHi] = interval(p.pct);
-    let signKnown = p.pct.signed && amount.signed;
-    if (!p.pct.signed) {
-      // An unsigned percent takes its sign from the price move when the move is clear.
-      const move = p.side && p.entry && p.exit ? roiRange(p.side, 1, p.entry, p.exit) : null;
-      const abs = [Math.abs(rLo), Math.abs(rHi)].sort((x, y) => x - y) as [number, number];
-      if (move && move[0] > 0) [rLo, rHi] = abs;
-      else if (move && move[1] < 0) [rLo, rHi] = [-abs[1], -abs[0]];
-      else signKnown = false;
-      if (move && (move[0] > 0 || move[1] < 0)) signKnown = amount.signed;
-    }
+    const [rLo, rHi] = interval(p.pct);
+    // Signs are compared only when both are printed: fees and funding can flip a small result, so
+    // the price move cannot stand in for a missing sign. Sizes are compared either way.
+    const signKnown = p.pct.signed && amount.signed;
     const products = [mLo * rLo, mLo * rHi, mHi * rLo, mHi * rHi].map((v) => v / 100);
     const eLo = Math.min(...products);
     const eHi = Math.max(...products);

@@ -99,6 +99,17 @@ describe("chooseCoin", () => {
     expect(chooseCoin([protocol, game], [1.1, 1.2])!.confidence).toBe("market_cap");
   });
 
+  it("never picks a coin with no data over one that trades, nor calls a blank one a price match", () => {
+    const blank: CoinRow = { id: "blank", symbol: "x", name: "blank", current_price: null, market_cap: null, ath: null, atl: null };
+    // Listed first, with a market cap as missing as the other's, the blank token still comes second.
+    const c = chooseCoin([blank, row("real", 2.2, 0)], [2.3])!;
+    expect(c.id).toBe("real");
+    expect(c.alternatives[0]!.id).toBe("real");
+    // The only coin the prices do not rule out has no data at all: nothing is settled.
+    expect(chooseCoin([row("far", 100, 1e9), blank], [2.3])!.confidence).toBe("ambiguous");
+    expect(chooseCoin([blank], [2.3])!.confidence).toBe("ambiguous");
+  });
+
   it("admits ambiguity instead of guessing", () => {
     expect(chooseCoin([row("a", 0.001, 5e6), row("b", 0.0012, 3e6)], [0.0011])!.confidence).toBe("ambiguous");
     expect(chooseCoin([row("only", 100, 1e9)], [0.5])!.confidence).toBe("ambiguous");
@@ -308,6 +319,38 @@ describe("gatherMarketData", () => {
     const { log, cg, fields } = setup(10.01);
     await gatherMarketData({ ...fields, datetimeText: "2026-06-01 10:00", timezoneText: "UTC" }, {}, { coingecko: cg, venues: null, now: NOW });
     expect(log.some((l) => l.includes("/ohlc/range"))).toBe(true);
+  });
+
+  it("keeps the readings a post time adds when a date without a year has too many", async () => {
+    const { log, cg, fields } = setup(10.01);
+    const postSeenAt = Date.UTC(2023, 11, 1);
+    const data = await gatherMarketData({ ...fields, datetimeText: "11-04 20:57", timezoneText: "UTC+3" }, { postSeenAt }, { coingecko: cg, venues: null, now: NOW });
+    const starts = log.filter((l) => l.includes("/ohlc/range")).map((l) => Number(new URLSearchParams(l.split("?")[1]).get("from")) * 1000);
+    // 12 readings (two day orders, three years before now and three before the post): 8 fetched.
+    expect(starts.length).toBeLessThanOrEqual(8);
+    expect(starts.some((t) => t > Date.UTC(2025, 0, 1))).toBe(true);
+    expect(starts.some((t) => t < Date.UTC(2023, 0, 1))).toBe(true);
+    expect(data.notes.some((n) => /Only 8 of 12 readings/.test(n))).toBe(true);
+  });
+
+  it("fetches minute candles around an old printed date where the exchange keeps them", async () => {
+    const log: string[] = [];
+    const fetchFn = fakeFetch((url) => {
+      if (url.host === "api.bybit.com") return { retCode: 0, retMsg: "OK", result: { list: [] } };
+      if (url.host === "open-api.bingx.com") return { code: 0, data: [] };
+      return new Response("not found", { status: 404 });
+    }, log);
+    const venues = new VenueClient({ fetch: fetchFn, clock: () => NOW });
+    const old = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "10x", entryPrice: "150.00", exitPrice: "151.00", pnlPercent: "+6.67%", positionStatus: "open", datetimeText: "2025-06-01 10:00", timezoneText: "UTC" });
+    const starts = (key: string, param: string) => log.filter((l) => l.includes(key)).map((l) => Number(new URLSearchParams(l.split("?")[1]).get(param)));
+    // Bybit keeps minute candles for years.
+    await gatherMarketData(old, {}, { coingecko: null, venues, now: NOW });
+    expect(starts("interval=1&", "start").some((t) => t < Date.UTC(2025, 5, 2))).toBe(true);
+    // BingX keeps about a year of them: older dates are judged on its daily history.
+    log.length = 0;
+    await gatherMarketData({ ...old, platform: "BingX" }, {}, { coingecko: null, venues, now: NOW });
+    expect(starts("interval=1m", "startTime")).toEqual([]);
+    expect(log.some((l) => l.includes("interval=1d"))).toBe(true);
   });
 
   it("leaves out a source that does not answer in time, with a note", async () => {

@@ -189,6 +189,30 @@ describe("parseSymbol", () => {
     expect(parseSymbol(raw)).toMatchObject({ base, quote });
   });
 
+  it.each([
+    ["$SOL USDT", "SOL", "USDT"],
+    ["#BTC/USDT", "BTC", "USDT"],
+    ["永续 BTCUSDT", "BTC", "USDT"],
+    ["• ETHUSDT", "ETH", "USDT"],
+    ["​BTCUSDT", "BTC", "USDT"],
+    ["BTCUSDT​ 永续", "BTC", "USDT"],
+  ] as const)("reads the contract out of %j", (raw, base, quote) => {
+    expect(parseSymbol(raw)).toMatchObject({ base, quote });
+  });
+
+  it.each([
+    ["BTC Quarterly", true],
+    ["BTC_CQ", true],
+    ["XBTZ25", true],
+    ["ETHUSD", true],
+    ["BTCUSDT", false],
+    ["SOL-PERP", false],
+    ["SHIB1000", false],
+    ["1000PEPEUSDT", false],
+  ] as const)("knows whether %s may be coin-margined", (raw, inverse) => {
+    expect(parseSymbol(raw)?.maybeInverse).toBe(inverse);
+  });
+
   it("keeps the other split of a run-together BUSD name", () => {
     expect(parseSymbol("BTCBUSD")).toMatchObject({ base: "BTCB", altBase: "BTC" });
   });

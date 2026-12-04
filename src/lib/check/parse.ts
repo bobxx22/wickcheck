@@ -224,7 +224,11 @@ export interface ParsedSymbol {
  * ("BNBUSD 永续" -> "BNBUSD", "BTCUSD·Perp" -> "BTCUSD", "BTCUSD (Coin-M)" -> "BTCUSD").
  */
 function contractPart(normalized: string): string {
-  const words = normalized.trim().split(/\s+/);
+  // Invisible characters, then leading labels and icons ("永续 BTCUSDT", "• ETHUSDT", "🟢 BTCUSDT"),
+  // then a leading "$" or "#" go: the contract is the first word with Latin letters or digits.
+  let words = normalized.replace(/[​-‍⁠﻿]/g, "").trim().split(/\s+/);
+  while (words.length > 1 && !/[A-Za-z0-9]/.test(words[0]!)) words = words.slice(1);
+  words[0] = (words[0] ?? "").replace(/^[^A-Za-z0-9]+/, "");
   let s = words[0] ?? "";
   for (const w of words.slice(1)) {
     if (/^[/\-_:]?(?:USDT|USDC|USD|FDUSD|BUSD|TUSD|USDE)?$/i.test(w) || /^[/\-_:]$/.test(w)) s += w;
@@ -307,7 +311,11 @@ export function parseSymbol(raw: string | null | undefined): ParsedSymbol | null
     }
   }
   base = ALIASES[base] ?? base;
-  const maybeInverse = quote === "USD" || (quote !== "USDT" && quote !== "USDC" && /USD(?![TCE])/i.test(normalize(raw)));
+  // Coin-margined: quoted in USD, a USD without T or C after it, or a delivery or coin-margin
+  // marker (BTC Quarterly, BTC_CQ, XBTZ25, BTC0627, 币本位, COIN-M).
+  const marker = /WEEKLY|QUARTERLY|当周|次周|当季|次季|COIN-?M|币本位|(?:^|[_\-\s])(?:CW|NW|CQ|NQ)$|^XBT|[A-Z]{3,}[FGHJKMNQUVXZ]\d{2}$|[A-Z]{3,}(?!1000$)\d{4,6}$/i;
+  const rawText = normalize(raw);
+  const maybeInverse = quote === "USD" || (quote !== "USDT" && quote !== "USDC" && (/USD(?![TCE])/i.test(rawText) || marker.test(rawText)));
   return { raw, base, quote, multiplier, printedBase, kilo, maybeInverse, altBase: altBase ? (ALIASES[altBase] ?? altBase) : null };
 }
 

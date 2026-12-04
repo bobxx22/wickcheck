@@ -52,18 +52,23 @@ describe("edited cards", () => {
 describe("closed trades and contract types", () => {
   const closed = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "20x", entryPrice: "100.00", exitPrice: "110.00", exitPriceLabel: "close", positionStatus: "closed" });
 
-  it("allows fees, and does not count what weeks of funding could explain", () => {
+  it("allows fees, does not count what funding could explain, and fails a far higher percent", () => {
     expect(run({ ...closed, pnlPercent: "+193.40%" }).math.status).toBe("pass");
     // 2.5% of the position's value below gross: a month of bull-market funding.
     expect(run({ ...closed, pnlPercent: "+150.00%" }).math.status).toBe("inconclusive");
-    expect(run({ ...closed, pnlPercent: "+100.00%" }).math.status).toBe("fail");
-    expect(run({ ...closed, pnlPercent: "+260.00%" }).math.status).toBe("fail");
+    // Funding paid over a long hold has no limit, so a lower result is never counted.
+    expect(run({ ...closed, pnlPercent: "+100.00%" }).math.status).toBe("inconclusive");
+    // Funding received on a crowded coin can add a few percent of the position's value.
+    expect(run({ ...closed, pnlPercent: "+260.00%" }).math.status).toBe("inconclusive");
+    expect(run({ ...closed, pnlPercent: "+400.00%" }).math.status).toBe("fail");
   });
 
-  it("does not count a live DEX position's borrow fees", () => {
+  it("does not count a live DEX position's borrow fees, which only pull the percent down", () => {
     const jup = card({ platform: "Jupiter", symbol: "SOL-PERP", side: "long", leverage: "10.00x", entryPrice: "150.00", exitPrice: "165.00", exitPriceLabel: "mark", positionStatus: "open" });
     expect(run({ ...jup, pnlPercent: "+92.90%" }).math.status).toBe("inconclusive");
+    expect(run({ ...jup, pnlPercent: "+75.28%" }).math.status).toBe("inconclusive");
     expect(run({ ...jup, pnlPercent: "+120.00%" }).math.status).toBe("fail");
+    expect(run({ ...jup, pnlPercent: "+130.00%" }).math.status).toBe("fail");
   });
 
   it("compares either sign when the card prints none", () => {
@@ -77,13 +82,27 @@ describe("closed trades and contract types", () => {
     const cropped = card({ symbol: "SOL-PERP", side: "long", leverage: "10x", entryPrice: "140.00", exitPrice: "147.00", pnlPercent: "+25.00%", positionStatus: "open" });
     expect(run(cropped).math.status).toBe("inconclusive");
     expect(run({ ...cropped, pnlPercent: "+95.00%" }).math.status).toBe("fail");
+    // A loss shown only in red carries no sign: it is a smaller loss, not a wrong sign.
+    const loss = card({ symbol: "SOL-PERP", side: "long", leverage: "10x", entryPrice: "10.00", exitPrice: "9.50", pnlPercent: "30.00%", positionStatus: "open" });
+    expect(run(loss).math.status).toBe("inconclusive");
   });
 
   it("uses the coin-margined formula for every inverse contract name", () => {
-    for (const symbol of ["DOTUSD", "BNBUSD Perpetual", "XBTUSD", "BTC-PERPETUAL", "BTCUSD_250627", "BTCUSD-27JUN25", "BTCUSDZ25", "BTCUSD Quarterly 0627"]) {
+    for (const symbol of ["DOTUSD", "BNBUSD Perpetual", "XBTUSD", "BTC-PERPETUAL", "BTCUSD_250627", "BTCUSD-27JUN25", "BTCUSDZ25", "BTCUSD Quarterly 0627", "BTC Quarterly", "XBTZ25", "BTC_CQ"]) {
       const inv = card({ platform: "Bybit", symbol, side: "short", leverage: "20x", entryPrice: "600.00", exitPrice: "570.00", pnlPercent: "+105.26%", positionStatus: "open" });
-      expect(run(inv).math.status, symbol).toBe("pass");
+      const r = run(inv).math;
+      expect(r.status, symbol).toBe("pass");
+      // The pass quotes the formula that matched.
+      expect(r.summary, symbol).toContain("+105.26%");
+      expect(JSON.stringify(r.evidence), symbol).toContain("coin-margined");
     }
+  });
+
+  it("uses the coin-margined formula when the PnL is printed in coins", () => {
+    // "BTC-PERP" alone says nothing about the margin; a PnL printed in BTC does.
+    const inv = card({ platform: "Bybit", symbol: "BTC-PERP", side: "short", leverage: "20x", entryPrice: "600.00", exitPrice: "570.00", pnlPercent: "+105.26%", pnlCurrency: "BTC", positionStatus: "open" });
+    expect(run(inv).math.status).toBe("pass");
+    expect(run({ ...inv, pnlCurrency: "USDT" }).math.status).toBe("fail");
   });
 
   it("allows the fees a perp DEX takes from a live position, but not a higher percent", () => {
@@ -152,12 +171,14 @@ describe("the amount check does not accuse what fees or units explain", () => {
     expect(run({ ...sample(1), pnlAmount: "+642.990" }).amount.status).toBe("fail");
   });
 
-  it("takes an unsigned percent's sign from the price move", () => {
+  it("compares signs only when both are printed, never taking one from the price move", () => {
     // A losing long with the ROI printed only in red: "20.00%", and the amount "-40.00".
     const loss = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "10x", marginMode: "cross", entryPrice: "150.00", exitPrice: "147.00", positionSize: "2,000.00", margin: "200.00", pnlPercent: "20.00%", pnlAmount: "-40.00", pnlCurrency: "USDT", positionStatus: "open" });
     expect(run(loss).math.status).toBe("pass");
     expect(run(loss).amount.status).toBe("pass");
-    expect(run({ ...loss, pnlAmount: "+40.00" }).amount.status).toBe("fail");
+    // A misread side would flip the sign the move implies: with no printed sign, sizes only.
+    expect(run({ ...loss, pnlAmount: "+40.00" }).amount.status).toBe("pass");
+    expect(run({ ...loss, pnlPercent: "-20.00%", pnlAmount: "+40.00" }).amount.status).toBe("fail");
   });
 
   it("does not fail an amount when the card shows no size to prove the margin is the initial one", () => {

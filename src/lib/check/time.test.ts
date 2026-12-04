@@ -86,6 +86,14 @@ describe("parseTimezone", () => {
     expect(parseTimezone("UTC+8 2026-11-23 15:41", false)).toBe(480);
   });
 
+  it("does not read the day of a date before the name as an offset", () => {
+    expect(parseTimezone("2026-11-04 UTC", false)).toBe(0);
+    expect(parseTimezone("2026-11-04 13:57 UTC", false)).toBe(0);
+    // A clock right after the name may be a zone that lost its sign: not read rather than guessed.
+    expect(parseTimezone("2026-11-04 UTC 13:57", false)).toBeNull();
+    expect(parseTimezone("04-11-2026 UTC")).toBe(0);
+  });
+
   it.each(["UTC/GMT+8", "GMT/UTC+08:00", "UTC (+8)", "UTC: +8", "+8 UTC", "+08:00 UTC", "Beijing +8 (UTC)"])("reads %s as UTC+8", (text) => {
     expect(parseTimezone(text)).toBe(480);
   });

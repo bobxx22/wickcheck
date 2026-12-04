@@ -139,7 +139,8 @@ export function parseTimezone(text: string | null | undefined, allowBare = true)
     const rest = named[2]!.replace(/^[\s:/(\[,;]*(?:(?:UTC|GMT)\s*)?/, "");
     const after = read(offset.exec(rest));
     if (after != null) return after;
-    const before = /([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)\s*[(\[]?\s*$/.exec(s.slice(0, named.index));
+    // The sign must start a word and touch its digits: "+8 UTC", not the "-04" of "2026-11-04 UTC".
+    const before = /(?:^|[\s(\[])([+-])(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)\s*[(\[]?\s*$/.exec(s.slice(0, named.index));
     if (before) return read(before);
     // "UTC", "(UTC)", "UTC, 2026-11-23", "UTC 2026-11-23": plain UTC. Anything else after the name
     // ("UTC+abc", "UTC8") cannot be read, and an unread zone is not UTC.
