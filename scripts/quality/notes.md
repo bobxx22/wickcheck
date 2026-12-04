@@ -12,6 +12,7 @@ Every change was followed by a full run:
 | First independent review: 12 findings fixed | 0 of 22 | 26 of 62 | 3 |
 | Second independent review: 36 findings, 29 of them ways to accuse a genuine card | 0 of 22 | 25 of 62 | 3 |
 | Third independent review: 36 findings, 26 of them ways to accuse a genuine card | 0 of 22 | 24 of 62 | 10 |
+| Fourth independent review, arithmetic and the third round's changes only: 15 findings, 7 of them ways to accuse a genuine card; 12 fixed, 2 refuted, 1 left open | 0 of 22 | 24 of 62 | 10 |
 
 What changed most:
 
@@ -24,6 +25,12 @@ What changed most:
   alone for a live card, is not a pass.
 - **The liquidation checks only warn**, except for an open isolated position whose mark price is
   past its own liquidation price.
+- **Costs that grow with time are never counted against a card.** Funding on a closed trade and
+  borrow fees on a live perp DEX position have no fixed limit, so a percent below the formula is
+  not a contradiction there. Only a percent above it, or with the wrong sign beyond a total loss,
+  still is.
+- **Left open:** a venue that adds received funding to a live position's PnL would print a percent
+  above the formula. No such venue was confirmed, so live positions still get no allowance above it.
 - **Fewer false passes.** Edited copies that used to get "No contradictions found" now often get "Not
   enough data" (2 then, 10 now).
 
