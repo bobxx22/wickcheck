@@ -586,9 +586,9 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
   const b = band(p.exit);
   const v = venue.length ? latestAcross(venue, b, pc, R) : null;
   const a = agg.length ? latestAcross(agg, b, pc, R) : null;
-  const latest = later(v, a);
+  // The venue's own candles are authoritative where they exist: the time shown is the time used.
   const shown = v ?? a;
-  if (!latest || !shown) {
+  if (!shown) {
     const afterwards = later(venue.length ? latestAcross(venue, b, pc, opts.now) : null, agg.length ? latestAcross(agg, b, pc, opts.now) : null);
     if (afterwards && opts.postSeenAt != null) {
       return {
@@ -604,7 +604,7 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
     }
     return skip("The card's price was not found in the market history.");
   }
-  const gap = Math.max(0, R - latest.end);
+  const gap = Math.max(0, R - shown.end);
   const evidence: Evidence[] = [rangeEvidence(shown, all, p.exit, pc)];
   let status: CheckResult["status"];
   let summary: string;
@@ -621,7 +621,7 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
     summary = gap <= HOUR ? `The market is at ${p.exit.text} right now (${describeEpisode(shown)}).` : `The market was last at ${p.exit.text} on ${describeEpisode(shown)}, ${describeAgo(gap)} ago.`;
   }
   if (p.isOpen && p.liq && p.side) {
-    const crossed = crossedInside(all, p.liq.value, p.side === "long" ? "below" : "above", pc, latest.end, R);
+    const crossed = crossedInside(all, p.liq.value, p.side === "long" ? "below" : "above", pc, shown.end, R);
     if (crossed.crossed && crossed.at) {
       evidence.push({ kind: "note", text: `Price went past ${p.liq.text} on ${utc(crossed.at.t)} (${displayName(crossed.series?.label ?? "")}).` });
       summary += ` After that the price went past the card's liquidation price ${p.liq.text} (${utc(crossed.at.t, false)}): unless margin was added, this position no longer exists.`;
