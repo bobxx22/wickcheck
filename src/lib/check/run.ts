@@ -36,7 +36,7 @@ import {
 
 export const DISCLAIMER =
   "These checks catch numbers that contradict each other or the market. A careful fake built on real prices passes them, " +
-  "so â€œNo contradictions foundâ€ is not proof that the trade happened.";
+  "so “No contradictions found” is not proof that the trade happened.";
 
 /** How long after the screenshot a post still counts as fresh. */
 export const FRESH_WINDOW_MS = 24 * HOUR;
@@ -85,12 +85,12 @@ function utc(t: number, withMinutes = true): string {
   return withMinutes ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : iso.slice(0, 10);
 }
 
-/** "2026-11-23 15:00â€“16:00 UTC" or "2026-11-23 15:41 UTC" for a one-minute episode. */
+/** "2026-11-23 15:00–16:00 UTC" or "2026-11-23 15:41 UTC" for a one-minute episode. */
 export function describeEpisode(e: Episode): string {
   const sameDay = utc(e.start, false) === utc(e.end - 1, false);
   if (e.end - e.start <= MINUTE) return utc(e.start);
-  if (e.resolutionMs >= DAY) return `${utc(e.start, false)} â€“ ${utc(e.end - 1, false)}`;
-  return sameDay ? `${utc(e.start)}`.replace(" UTC", `â€“${new Date(e.end).toISOString().slice(11, 16)} UTC`) : `${utc(e.start)} â€“ ${utc(e.end)}`;
+  if (e.resolutionMs >= DAY) return `${utc(e.start, false)} – ${utc(e.end - 1, false)}`;
+  return sameDay ? `${utc(e.start)}`.replace(" UTC", `–${new Date(e.end).toISOString().slice(11, 16)} UTC`) : `${utc(e.start)} – ${utc(e.end)}`;
 }
 
 export function describeAgo(ms: number): string {
@@ -366,7 +366,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   const skip = (summary: string): PrintedTimeOut => ({ result: { id: "printed_time", status: "skipped", title, summary, evidence: [] }, fits: [] });
   if (!card.datetimeText) return skip("No date on the card.");
   const parsed = parseCardDatetime(card.datetimeText);
-  if (!parsed) return skip(`Could not read a date from â€œ${card.datetimeText}â€.`);
+  if (!parsed) return skip(`Could not read a date from “${card.datetimeText}”.`);
   if (!p.exit) return skip("No price to compare at that time.");
   if (!venue.length && !agg.length) return skip("No price history was available.");
   const reference = opts.postSeenAt ?? opts.now;
@@ -378,7 +378,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
         id: "printed_time",
         status: "inconclusive",
         title,
-        summary: `The printed date â€œ${card.datetimeText}â€ is later than ${opts.postSeenAt ? "the time you saw the post" : "now"}.`,
+        summary: `The printed date “${card.datetimeText}” is later than ${opts.postSeenAt ? "the time you saw the post" : "now"}.`,
         evidence: [],
       },
       fits: [],
@@ -414,7 +414,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   const zones = (rs: Row[]) => {
     const names = [...new Set(rs.map((r) => r.h.label))];
     const total = new Set(hyps.map((h) => h.label)).size;
-    return names.length <= 4 ? names.join(", ") : `one of ${names.length} out of ${total} time zones (${names.slice(0, 3).join(", ")}, â€¦)`;
+    return names.length <= 4 ? names.join(", ") : `one of ${names.length} out of ${total} time zones (${names.slice(0, 3).join(", ")}, …)`;
   };
   const tzNote = tz != null ? "" : " The card prints no time zone, so every zone was tried.";
   const evidenceAt = (r: Row, b: Band, price: Printed): Evidence[] => {
@@ -442,19 +442,19 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
   const exitFits = rows.filter((r) => r.exit.s === "match");
   if (exitFits.length) {
     return pass(
-      `At â€œ${dt}â€ the market was at ${p.exit.text} if the card's time zone is ${zones(exitFits)}.${tzNote}`,
+      `At “${dt}” the market was at ${p.exit.text} if the card's time zone is ${zones(exitFits)}.${tzNote}`,
       evidenceAt(exitFits[0]!, exitBand, p.exit),
       exitFits.map((r) => r.h),
     );
   }
   const closedBefore = rows.filter((r) => r.exit.s === "before");
   if (closedBefore.length) {
-    return pass(`${p.exit.text} traded in the week before â€œ${dt}â€, as a closed trade shared later allows.`, [], []);
+    return pass(`${p.exit.text} traded in the week before “${dt}”, as a closed trade shared later allows.`, [], []);
   }
   const entryFits = rows.filter((r) => r.entry?.s === "match");
   if (entryFits.length && p.entry) {
     return pass(
-      `At â€œ${dt}â€ the market was at the entry price ${p.entry.text} (time zone ${zones(entryFits)}): the printed time may be when the position was opened.`,
+      `At “${dt}” the market was at the entry price ${p.entry.text} (time zone ${zones(entryFits)}): the printed time may be when the position was opened.`,
       evidenceAt(entryFits[0]!, entryBand!, p.entry),
       [],
     );
@@ -466,16 +466,16 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
         id: "printed_time",
         status: "inconclusive",
         title,
-        summary: `At â€œ${dt}â€ the prices are close to the market but not inside it in any time zone. Too close to call.`,
+        summary: `At “${dt}” the prices are close to the market but not inside it in any time zone. Too close to call.`,
         evidence,
       },
       fits: [],
     };
   }
-  if (rows.every((r) => r.exit.s === "no_data")) return skip(`No candles for â€œ${dt}â€.`);
+  if (rows.every((r) => r.exit.s === "no_data")) return skip(`No candles for “${dt}”.`);
   if (rows.some((r) => r.exit.s === "no_data")) {
     return {
-      result: { id: "printed_time", status: "inconclusive", title, summary: `No match where data exists, and no data for the other readings of â€œ${dt}â€.`, evidence },
+      result: { id: "printed_time", status: "inconclusive", title, summary: `No match where data exists, and no data for the other readings of “${dt}”.`, evidence },
       fits: [],
     };
   }
@@ -487,7 +487,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
         id: "printed_time",
         status: "inconclusive",
         title,
-        summary: `The exchange's minute candles never show these prices at â€œ${dt}â€, but CoinGecko's hourly range does. Not enough to decide.`,
+        summary: `The exchange's minute candles never show these prices at “${dt}”, but CoinGecko's hourly range does. Not enough to decide.`,
         evidence,
       },
       fits: [],
@@ -499,7 +499,7 @@ function checkPrintedTime(c: Ctx): PrintedTimeOut {
       id: "printed_time",
       status: "fail",
       title,
-      summary: `At â€œ${dt}â€ the market was at neither the entry nor the exit price in any time zone (${which}).${tzNote}`,
+      summary: `At “${dt}” the market was at neither the entry nor the exit price in any time zone (${which}).${tzNote}`,
       evidence,
     },
     fits: [],
