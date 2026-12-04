@@ -13,6 +13,7 @@ Every change was followed by a full run:
 | Second independent review: 36 findings, 29 of them ways to accuse a genuine card | 0 of 22 | 25 of 62 | 3 |
 | Third independent review: 36 findings, 26 of them ways to accuse a genuine card | 0 of 22 | 24 of 62 | 10 |
 | Fourth independent review, arithmetic and the third round's changes only: 15 findings, 7 of them ways to accuse a genuine card; 12 fixed, 2 refuted, 1 left open | 0 of 22 | 24 of 62 | 10 |
+| Fourth review, the other two lenses (amount and liquidation, BingX printed time): 13 findings, all ways to accuse a genuine card, 8 of them realistic; all fixed | 0 of 22 | 24 of 62 | 10 |
 
 What changed most:
 
@@ -24,7 +25,15 @@ What changed most:
   reading must be decided by BingX's own candles. A match on a day candle alone, or on the entry
   alone for a live card, is not a pass.
 - **The liquidation checks only warn**, except for an open isolated position whose mark price is
-  past its own liquidation price.
+  past a liquidation price on the profit side of its own entry: the side was changed. Exchanges
+  that liquidate in stages keep a position open past its liquidation price for a while.
+- **An amount is accused only when nothing a genuine card shows explains it**: fees on a small
+  result, funding on a closed trade, the realized PnL of a live position, a currency written before
+  the number, or an amount that matches the price move while the percent does not (the percent is
+  then for the arithmetic check).
+- **Printed times are read the ways people write them**: half-hour zones as decimal hours, local
+  words for the afternoon, the other decimal reading of a price, and every year that not every time
+  zone read.
 - **Costs that grow with time are never counted against a card.** Funding on a closed trade and
   borrow fees on a live perp DEX position have no fixed limit, so a percent below the formula is
   not a contradiction there. Only a percent above it, or with the wrong sign beyond a total loss,
