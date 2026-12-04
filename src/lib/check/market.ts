@@ -159,8 +159,14 @@ export function closestApproach(
   return { distance: best, candle: bestCandle, tol };
 }
 
-export function covers(series: Series, from: number, to: number): boolean {
-  return series.coverage != null && series.coverage.from <= from && series.coverage.to >= to;
+/** The series answered for all of [from, to] (the recent end may lag by `lagMs`, e.g. a candle still forming). */
+export function covers(series: Series, from: number, to: number, lagMs = 0): boolean {
+  return series.coverage != null && series.coverage.from <= from && series.coverage.to >= to - lagMs;
+}
+
+/** A series' name for people: without the "from <time>" part that keeps internal labels unique. */
+export function displayName(label: string): string {
+  return label.replace(/ from \d{4}-\d{2}-\d{2}.*$/, "");
 }
 
 export type WindowStatus = "match" | "near" | "miss" | "no_data";
@@ -226,7 +232,8 @@ export function crossedInside(
   from: number,
   to: number,
 ): { crossed: boolean; at: Candle | null; series: Series | null; covered: boolean } {
-  const usable = seriesList.filter((s) => covers(s, from, to)).sort((a, b) => a.resolutionMs - b.resolutionMs);
+  // Up to "now" the latest candle may still be forming: two hours of lag are accepted.
+  const usable = seriesList.filter((s) => covers(s, from, to, 2 * HOUR)).sort((a, b) => a.resolutionMs - b.resolutionMs);
   // Liquidation runs on the mark price, so a venue's mark series is the best witness.
   const pick =
     usable.find((s) => s.kind === "mark") ?? usable.find((s) => s.kind === "last") ?? usable.find((s) => s.kind === "aggregate");
