@@ -39,13 +39,24 @@ describe("parsePrinted", () => {
   });
 
   it("reads every minus sign, and knows when no sign was printed", () => {
-    for (const text of ["－50.00%", "﹣50.00%", "‑50.00%", "−50.00%", "▼50.00%", "(50.00%)", "-50.00%"]) {
+    for (const text of ["－50.00%", "﹣50.00%", "‑50.00%", "−50.00%", "▼50.00%", "-50.00%"]) {
       const p = parsePrinted(text)!;
       expect(p.value, text).toBe(-50);
       expect(p.signed, text).toBe(true);
     }
     expect(parsePrinted("50.00%")!.signed).toBe(false);
     expect(parsePrinted("+50.00%")!.signed).toBe(true);
+  });
+
+  it("does not take brackets for a minus: cards print +5.4265(+217.06%)", () => {
+    expect(parsePrinted("(+217.06%)")).toMatchObject({ value: 217.06, signed: true });
+    expect(parsePrinted("(50.00%)")).toMatchObject({ value: 50, signed: false });
+  });
+
+  it("does not take a label's period for a decimal point", () => {
+    expect(parsePrinted("Liq. 3.726")!.value).toBeCloseTo(3.726, 10);
+    expect(parsePrinted("Avg. 0.2292")!.value).toBeCloseTo(0.2292, 10);
+    expect(inferDecimalSeparator(["Liq. 3.726", "+28.21%"])).toBe(".");
   });
 
   it("reads scale words and exponents", () => {
@@ -163,6 +174,23 @@ describe("parseSymbol", () => {
     expect(s.base).toBe(base);
     expect(s.quote).toBe(quote);
     expect(s.multiplier).toBe(multiplier);
+  });
+
+  it.each([
+    ["BNBUSD 永续", "BNB", "USD"],
+    ["BTCUSDT 永续", "BTC", "USDT"],
+    ["BTC / USDT", "BTC", "USDT"],
+    ["1000PEPE USDT", "PEPE", "USDT"],
+    ["XBTUSDM", "BTC", "USD"],
+    ["XBTUSDTM", "BTC", "USDT"],
+    ["BTC-27JUN25", "BTC", "USD"],
+    ["BTCUSD_DMCBL", "BTC", "USD"],
+  ] as const)("reads %s", (raw, base, quote) => {
+    expect(parseSymbol(raw)).toMatchObject({ base, quote });
+  });
+
+  it("keeps the other split of a run-together BUSD name", () => {
+    expect(parseSymbol("BTCBUSD")).toMatchObject({ base: "BTCB", altBase: "BTC" });
   });
 
   it("keeps the multiplier as printed for the exchange's own name", () => {

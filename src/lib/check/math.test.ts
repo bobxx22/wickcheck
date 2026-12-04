@@ -151,6 +151,38 @@ describe("the amount check does not accuse what fees or units explain", () => {
   it("still fails an inflated dollar amount", () => {
     expect(run({ ...sample(1), pnlAmount: "+642.990" }).amount.status).toBe("fail");
   });
+
+  it("takes an unsigned percent's sign from the price move", () => {
+    // A losing long with the ROI printed only in red: "20.00%", and the amount "-40.00".
+    const loss = card({ platform: "Bybit", symbol: "SOLUSDT", side: "long", leverage: "10x", marginMode: "cross", entryPrice: "150.00", exitPrice: "147.00", positionSize: "2,000.00", margin: "200.00", pnlPercent: "20.00%", pnlAmount: "-40.00", pnlCurrency: "USDT", positionStatus: "open" });
+    expect(run(loss).math.status).toBe("pass");
+    expect(run(loss).amount.status).toBe("pass");
+    expect(run({ ...loss, pnlAmount: "+40.00" }).amount.status).toBe("fail");
+  });
+
+  it("does not fail an amount when the card shows no size to prove the margin is the initial one", () => {
+    const topped = card({ platform: "Binance", symbol: "BTCUSDT Perp", side: "long", leverage: "100x", marginMode: "isolated", entryPrice: "60,000.0", exitPrice: "60,600.0", exitPriceLabel: "mark", pnlPercent: "+100.00%", pnlAmount: "+300.00", margin: "1,800.00", positionStatus: "open" });
+    expect(run(topped).amount.status).toBe("warn");
+  });
+});
+
+describe("fields typed in another number format", () => {
+  it("does not accuse a price corrected with a decimal comma on a dot card", () => {
+    const r = run({ ...sample(0), entryPrice: "7,002" });
+    expect(r.math.status).toBe("inconclusive");
+    expect(r.math.summary).toMatch(/other decimal separator/);
+  });
+
+  it("still fails an edited price that reads the same in every format", () => {
+    expect(run({ ...sample(0), entryPrice: "7.10" }).math.status).toBe("fail");
+  });
+});
+
+describe("coin-margined names in other languages", () => {
+  it.each(["BNBUSD 永续", "BNBUSD Perp.", "BNBUSD·Perp", "BNBUSD (Coin-M)", "BNB-27JUN25", "BNBUSD_DMCBL"])("%s", (symbol) => {
+    const inv = card({ platform: "Binance", symbol, side: "short", leverage: "20x", entryPrice: "600.00", exitPrice: "570.00", pnlPercent: "+105.26%", positionStatus: "open" });
+    expect(run(inv).math.status).toBe("pass");
+  });
 });
 
 describe("roiRange", () => {

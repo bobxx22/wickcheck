@@ -87,6 +87,12 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
     }
     // A two-digit year can also come first: 25-11-24 is 2025-11-24 in East Asian short dates.
     if (m[4]!.length === 2) push(2000 + a, b, c);
+  } else if ((m = new RegExp(`(\\d{4})\\s+${MONTH_RE}\\s+(\\d{1,2})(?!\\d)`).exec(s))) {
+    push(Number(m[1]), monthIndex(m[2]!), Number(m[3])); // 2024 Nov 4
+  } else if ((m = new RegExp(`(?<!\\d)(\\d{1,2})\\.?\\s*${MONTH_RE},?\\s*(\\d{4})(?!\\d)`).exec(s))) {
+    push(Number(m[3]), monthIndex(m[2]!), Number(m[1])); // 4 Nov 2026, 4. nov. 2026
+  } else if ((m = new RegExp(`${MONTH_RE}\\s*(\\d{1,2})(?!\\d)(?:ST|ND|RD|TH)?,?\\s*(\\d{4})(?!\\d)`).exec(s))) {
+    push(Number(m[3]), monthIndex(m[1]!), Number(m[2])); // Nov 4, 2026
   } else if ((m = /(?<!\d)(\d{1,2})([-/.])(\d{1,2})(?![-/.]?\d)/.exec(s))) {
     const a = Number(m[1]);
     const b = Number(m[3]);
@@ -98,12 +104,10 @@ export function parseCardDatetime(text: string | null | undefined): ParsedCardTi
       push(null, a, b);
       push(null, b, a);
     }
-  } else if ((m = new RegExp(`(\\d{4})\\s+${MONTH_RE}\\s+(\\d{1,2})(?!\\d)`).exec(s))) {
-    push(Number(m[1]), monthIndex(m[2]!), Number(m[3]));
-  } else if ((m = new RegExp(`(?<!\\d)(\\d{1,2})\\s*${MONTH_RE},?\\s*(\\d{4})?(?!\\d)`).exec(s))) {
-    push(m[3] ? Number(m[3]) : null, monthIndex(m[2]!), Number(m[1]));
-  } else if ((m = new RegExp(`${MONTH_RE}\\s*(\\d{1,2})(?!\\d)(?:ST|ND|RD|TH)?,?\\s*(\\d{4})?`).exec(s))) {
-    push(m[3] ? Number(m[3]) : null, monthIndex(m[1]!), Number(m[2]));
+  } else if ((m = new RegExp(`(?<!\\d)(\\d{1,2})\\.?\\s*${MONTH_RE}`).exec(s))) {
+    push(null, monthIndex(m[2]!), Number(m[1])); // 4 Nov
+  } else if ((m = new RegExp(`${MONTH_RE}\\s*(\\d{1,2})(?!\\d)`).exec(s))) {
+    push(null, monthIndex(m[1]!), Number(m[2])); // Nov 4
   }
   if (dates.length === 0) return null;
   const precision = second != null ? "second" : hour != null ? "minute" : "day";
@@ -130,11 +134,17 @@ export function parseTimezone(text: string | null | undefined, allowBare = true)
     return (m[1] === "-" ? -1 : 1) * (h * 60 + mm);
   };
   if (named) {
-    const rest = named[2]!;
-    // "UTC", "(UTC)", "UTC, ...", "UTC 2026-11-23": plain UTC. "UTC+8": the offset. Anything else
-    // after it ("UTC+abc", "UTC8") cannot be read, and an unread zone is not UTC.
-    if (rest === "" || /^[)\]]/.test(rest) || /^[^+\-A-Z0-9]/.test(rest) || /^\d{4}/.test(rest)) return 0;
-    return read(offset.exec(rest));
+    // The offset may follow the name after punctuation ("UTC/GMT+8", "UTC (+8)", "UTC: +8") or come
+    // before it ("+8 UTC", "Beijing +8 (UTC)").
+    const rest = named[2]!.replace(/^[\s:/(\[,;]*(?:(?:UTC|GMT)\s*)?/, "");
+    const after = read(offset.exec(rest));
+    if (after != null) return after;
+    const before = /([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)\s*[(\[]?\s*$/.exec(s.slice(0, named.index));
+    if (before) return read(before);
+    // "UTC", "(UTC)", "UTC, 2026-11-23", "UTC 2026-11-23": plain UTC. Anything else after the name
+    // ("UTC+abc", "UTC8") cannot be read, and an unread zone is not UTC.
+    if (rest === "" || /^[)\]]/.test(rest) || /^\d{4}/.test(rest)) return 0;
+    return null;
   }
   if (!allowBare) return null;
   const bare = /([+-])\s*(\d{1,2})(?:[:.]?(\d{2}))?(?!\d)/.exec(s);

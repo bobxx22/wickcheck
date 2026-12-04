@@ -75,6 +75,19 @@ describe("chooseCoin", () => {
     expect(chooseCoin([dead, { ...row("junk", 0.0011, 0, 0.002, 0.0005), total_volume: 0 }], [0.0011])!.confidence).toBe("market_cap");
   });
 
+  it("asks when only the smaller coin trades near the card's prices today", () => {
+    // Both ranges hold 0.50, but the large coin is at 3.00 now and the small one at 0.48.
+    const big = row("big-coin", 3.0, 5e9, 4.0, 0.3);
+    const small = row("small-coin", 0.48, 2e7, 0.9, 0.2);
+    expect(chooseCoin([big, small], [0.5, 0.52])!.confidence).toBe("ambiguous");
+  });
+
+  it("does not rule out a coin that has no price data", () => {
+    const known = row("known", 2.2, 2e9);
+    const blank: CoinRow = { id: "blank", symbol: "x", name: "blank", current_price: null, market_cap: null, ath: null, atl: null };
+    expect(chooseCoin([known, blank], [2.3])!.confidence).toBe("ambiguous");
+  });
+
   it("asks rather than pick a large coin whose range never held the card's prices", () => {
     // ABC Protocol (2B, never above 2.00) and ABC Game (80M, trading at 2.60): the card is at 2.40-2.60.
     const protocol = row("abc-protocol", 1.2, 2e9, 2.0, 0.4);
@@ -140,7 +153,7 @@ describe("VenueClient", () => {
   it("treats an error code in a 200 answer as no data", async () => {
     const client = new VenueClient({ clock: () => NOW, fetch: fakeFetch(() => ({ code: 109425, msg: "symbol not exist" })) });
     const r = await client.candles({ venue: "bingx", symbol: "NOPE-USDT", interval: "1m", from, to: NOW });
-    expect(r).toEqual({ last: null, mark: null });
+    expect(r).toMatchObject({ last: null, mark: null });
   });
 
   it("drops Phoenix's zero-trade padding from the traded series but keeps the mark", async () => {
@@ -183,6 +196,40 @@ describe("VenueClient", () => {
     expect(a.last).not.toBeNull();
     expect(b).toBe(a);
     expect(calls - before).toBe(2); // one request for last and one for mark, shared by both loads
+  });
+
+  it("does not keep an answer whose traded-price half failed", async () => {
+    let calls = 0;
+    const client = new VenueClient({
+      clock: () => NOW,
+      cache: new MemoryCache(() => NOW),
+      fetch: fakeFetch((url) => {
+        calls++;
+        return url.pathname.includes("mark") ? { code: 0, data: [{ open: "1", close: "1", high: "1", low: "1", openTime: from }] } : { code: 100410, msg: "rate limited" };
+      }),
+    });
+    const req = { venue: "bingx" as const, symbol: "XMR-USDT", interval: "1m" as const, from, to: NOW };
+    const first = await client.candles(req);
+    expect(first.last).toBeNull();
+    expect(first.mark).not.toBeNull();
+    await client.candles(req);
+    expect(calls).toBe(4); // asked again, not served from the cache
+  });
+
+  it("does not call a history whole when a later page failed", async () => {
+    let page = 0;
+    const client = new VenueClient({
+      clock: () => NOW,
+      fetch: fakeFetch(() => {
+        page++;
+        if (page > 2) return { retCode: 10006, retMsg: "too many visits" };
+        const start = NOW - page * 1000 * 86_400_000;
+        return { retCode: 0, retMsg: "OK", result: { list: Array.from({ length: 1000 }, (_, i) => [String(start + (999 - i) * 86_400_000), "1", "1", "1", "1", "0", "0"]) } };
+      }),
+    });
+    const pair = await client.sinceListing("bybit", { symbol: "BTCUSDT", category: "linear" }, NOW);
+    expect(pair.complete).toBe(false);
+    expect(pair.last?.sinceListing).toBe(false);
   });
 
   it("asks Bybit for coin-margined contracts in the inverse category", async () => {

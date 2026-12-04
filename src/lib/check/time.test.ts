@@ -86,6 +86,16 @@ describe("parseTimezone", () => {
     expect(parseTimezone("UTC+8 2026-11-23 15:41", false)).toBe(480);
   });
 
+  it.each(["UTC/GMT+8", "GMT/UTC+08:00", "UTC (+8)", "UTC: +8", "+8 UTC", "+08:00 UTC", "Beijing +8 (UTC)"])("reads %s as UTC+8", (text) => {
+    expect(parseTimezone(text)).toBe(480);
+  });
+
+  it("reads dates whose clock uses a dot", () => {
+    expect(parseCardDatetime("4 Nov 2026 08.30")!.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 4 });
+    expect(parseCardDatetime("Nov 4, 2026 8.30 PM")!.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 4 });
+    expect(parseCardDatetime("4. nov. 2026 kl. 08.30")!.candidates[0]).toMatchObject({ year: 2026, month: 11, day: 4 });
+  });
+
   it("reads fullwidth signs and dotted minutes, and gives up rather than guess UTC", () => {
     expect(parseTimezone("UTC＋8")).toBe(480);
     expect(parseTimezone("UTC‑3")).toBe(-180);

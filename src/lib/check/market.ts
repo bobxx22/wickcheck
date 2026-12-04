@@ -134,7 +134,8 @@ export function latestAcross(
 ): Episode | null {
   const eps = seriesList
     .map((s) => {
-      const finer = seriesList.filter((f) => !f.points && f.coverage && f.resolutionMs < s.resolutionMs).map((f) => f.coverage!);
+      // Only the same kind of price can stand in: a mark-price minute does not hide a traded wick.
+      const finer = seriesList.filter((f) => !f.points && f.kind === s.kind && f.coverage && f.resolutionMs < s.resolutionMs).map((f) => f.coverage!);
       return latestEpisode(s, band, ctx, before, kind, finer);
     })
     .filter((e): e is Episode => e != null)
@@ -241,24 +242,26 @@ export function crossedInside(
   from: number,
   to: number,
   kind: keyof Tol = "inner",
-): { crossed: boolean; at: Candle | null; series: Series | null; covered: boolean } {
+): { crossed: boolean; at: Candle | null; series: Series | null; covered: boolean; checked: number } {
   // Up to "now" the latest candle may still be forming: two hours of lag are accepted.
   const usable = seriesList.filter((s) => !s.points && covers(s, from, to, 2 * HOUR)).sort((a, b) => a.resolutionMs - b.resolutionMs);
   // Liquidation runs on the mark price, so a venue's mark series is the best witness.
   const pick =
     usable.find((s) => s.kind === "mark") ?? usable.find((s) => s.kind === "last") ?? usable.find((s) => s.kind === "aggregate");
-  if (!pick) return { crossed: false, at: null, series: null, covered: false };
+  if (!pick) return { crossed: false, at: null, series: null, covered: false, checked: 0 };
+  let checked = 0;
   for (const c of pick.candles) {
     if (c.t < from) continue;
     if (c.t + pick.resolutionMs > to) break;
+    checked++;
     const f = ctx.factor(pick, c.t);
     const tol = tolOf(pick, c, ctx, kind);
     const lvl = level * f;
     if (direction === "below" ? c.l * (1 + tol) < lvl : c.h * (1 - tol) > lvl) {
-      return { crossed: true, at: c, series: pick, covered: true };
+      return { crossed: true, at: c, series: pick, covered: true, checked };
     }
   }
-  return { crossed: false, at: null, series: pick, covered: true };
+  return { crossed: false, at: null, series: pick, covered: true, checked };
 }
 
 /** Candles of a series around a time, for a chart. */

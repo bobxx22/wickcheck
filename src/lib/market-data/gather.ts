@@ -32,12 +32,16 @@ const DEFAULT_BUDGET_MS = 12_000;
 
 const band = (x: Printed): Band => ({ lo: x.value - x.halfStep, hi: x.value + x.halfStep });
 
-/** The card's prices fit the coin's all-time range (generously: a perp can wick past it). */
+/**
+ * The card's prices fit the coin's all-time range (generously: a perp can wick past it). A coin with
+ * no price data cannot be ruled out, so it counts as plausible: it keeps another coin from being
+ * picked "by price" alone.
+ */
 export function plausibleFor(r: CoinRow, cardPrices: number[]): boolean {
   if (!cardPrices.length) return true;
   if (r.ath != null && r.atl != null && r.ath > 0) return cardPrices.every((x) => x >= r.atl! * 0.5 && x <= r.ath! * 1.5);
   if (r.current_price != null && r.current_price > 0) return cardPrices.every((x) => x / r.current_price! < 20 && r.current_price! / x < 20);
-  return false;
+  return true;
 }
 
 /**
@@ -65,6 +69,9 @@ export function chooseCoin(rows: CoinRow[], cardPrices: number[]): CoinChoice | 
   // range does hold them (ABC Game at 2.6 against ABC Protocol, never above 2.0) means "ask".
   const inRange = (r: CoinRow) => r.ath != null && r.atl != null && cardPrices.every((x) => x >= r.atl! * 0.94 && x <= r.ath! * 1.06);
   if (!inRange(a) && fits.slice(1).some(inRange)) return pick(a, "ambiguous");
+  // Nor when only a smaller coin trades near the card's prices today while the large one is far.
+  const nearNow = (r: CoinRow, k: number) => r.current_price != null && r.current_price > 0 && cardPrices.every((x) => x / r.current_price! < k && r.current_price! / x < k);
+  if (cardPrices.length && !nearNow(a, 3) && fits.slice(1).some((b) => nearNow(b, 1.5))) return pick(a, "ambiguous");
   return pick(a, "market_cap");
 }
 
@@ -114,6 +121,10 @@ async function resolveCoin(
     // Some coins really are called 1000-something.
     rows = await cg.coinsBySymbol(symbol.printedBase);
     multiplier = 1;
+  }
+  if (!rows.length && symbol.altBase) {
+    // BTCBUSD: not a coin called BTCB quoted in USD, but BTC quoted in BUSD.
+    rows = await cg.coinsBySymbol(symbol.altBase);
   }
   if (venueId === "phoenix" && deps.venues && contract) {
     const id = await deps.venues.phoenixCoinGeckoId(contract.symbol);
@@ -218,7 +229,9 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
   if (coin && deps.coingecko && missing) {
     tasks.push(safe("CoinGecko", () => deps.coingecko!.recent5m(coin.id)).then((s) => s && s.candles.length > 0 && aggregate.push(s)));
   }
-  if (venue && missing) {
+  // The venue's whole daily history: for a price not found, and for a date printed without a year
+  // (older years are ruled in or out on the exchange's own candles).
+  if (venue && (missing || undatedYear)) {
     tasks.push(safe(venueName, () => venue.client.sinceListing(venue.id, venue.contract, now)).then(addVenue));
   }
 
@@ -256,13 +269,16 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
       const s = spans.get(key) ?? { from: Infinity, to: -Infinity };
       spans.set(key, { from: Math.min(s.from, h.start - 10 * MINUTE), to: Math.max(s.to, h.end + 10 * MINUTE) });
     }
-    for (const raw of spans.values()) {
+    // At most 8 spans, newest first: one CoinGecko range call each, and minute candles only within
+    // about a year (BingX keeps 368 days; older readings are judged on the daily history).
+    const ordered = [...spans.values()].sort((x, y) => y.from - x.from).slice(0, 8);
+    if (spans.size > ordered.length) notes.push(`Only the ${ordered.length} latest readings of the printed date were fetched.`);
+    for (const raw of ordered) {
       const span = { from: floorMin(raw.from), to: Math.min(nowMin, floorMin(raw.to) + MINUTE) };
       if (coin && deps.coingecko && hourly?.coverage && span.from < hourly.coverage.from + HOUR) {
         tasks.push(safe("CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, span.to + HOUR)).then((s) => s && aggregate.push(s)));
       }
-      // BingX keeps minute history for about a year (368 days): older spans would come back empty.
-      if (venue && (venue.id !== "bingx" || span.from > now - 400 * DAY)) {
+      if (venue && span.from > now - 400 * DAY) {
         tasks.push(venueCandles("1m", span.from, span.to).then(addVenue));
       }
     }

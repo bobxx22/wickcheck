@@ -1,5 +1,5 @@
 /** Checks that need only the numbers on the card. */
-import { fmtSig, interval, type ParsedCard, type Printed } from "./parse";
+import { alternateReading, fmtSig, interval, type ParsedCard, type Printed } from "./parse";
 import type { CheckResult, Side } from "./types";
 
 /** Fraction of the position's value; ROI moves by this times the leverage. */
@@ -98,14 +98,19 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
     };
   }
 
-  const candidates = [roiRange(side, lev, entry, exit)];
-  if (p.symbol?.quote === "USD") candidates.push(roiRange(side, lev, entry, exit, true));
+  const windowsFor = (e: Printed, x: Printed) => {
+    const out = [roiRange(side, lev, e, x)];
+    // Coin-margined contracts ("BTCUSD", "BNBUSD 永续", "BTC-PERPETUAL") compute ROI on the exit price.
+    if (p.symbol?.maybeInverse) out.push(roiRange(side, lev, e, x, true));
+    return out;
+  };
+  const candidates = windowsFor(entry, exit);
   // Without a printed sign, a loss shown only in red reads as a gain: either sign is compared.
   const [pLo, pHi] = interval(pct);
   const printed: [number, number][] = pct.signed ? [[pLo, pHi]] : [[pLo, pHi], [-pHi, -pLo]];
-  const fit = (a: Allowance) => {
+  const fit = (a: Allowance, windows = candidates) => {
     let best = { gap: Infinity, window: [0, 0] as [number, number] };
-    for (const [lo, hi] of candidates) {
+    for (const [lo, hi] of windows) {
       const mid = (lo + hi) / 2;
       const wLo = lo - (a.absPp + a.rel * Math.abs(mid) + a.belowPerLev * lev);
       const wHi = hi + (a.absPp + a.rel * Math.abs(mid) + a.abovePerLev * lev);
@@ -143,6 +148,25 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
       evidence,
     };
   }
+  // A price typed in another number format ("7,002" for 7.002 on a card that uses dots) is read a
+  // thousand times off; if the other reading adds up, the field is in doubt, not the card.
+  const altEntry = alternateReading(entry, p.decimalSep);
+  const altExit = alternateReading(exit, p.decimalSep);
+  for (const [e, x] of [
+    [altEntry, exit],
+    [entry, altExit],
+    [altEntry, altExit],
+  ] as const) {
+    if (e && x && fit(p.isOpen ? GREY.open : GREY.closed, windowsFor(e, x)).gap === 0) {
+      return {
+        id: "math",
+        status: "inconclusive",
+        title,
+        summary: `The card shows ${pct.text}; ${made}. Read with the other decimal separator (${e === entry ? x.text : e.text} as ${fmtSig(e === entry ? x.value : e.value)}), the numbers add up: check that field.`,
+        evidence,
+      };
+    }
+  }
   if (!platform && Math.sign(pct.value) === Math.sign(point) && Math.abs(pct.value) < Math.abs(point)) {
     return {
       id: "math",
@@ -170,11 +194,21 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
   // margin × ROI is how exchanges define ROI, so it is the first choice.
   if (p.margin && p.pct) {
     const [mLo, mHi] = interval(p.margin);
-    const [rLo, rHi] = interval(p.pct);
+    let [rLo, rHi] = interval(p.pct);
+    let signKnown = p.pct.signed && amount.signed;
+    if (!p.pct.signed) {
+      // An unsigned percent takes its sign from the price move when the move is clear.
+      const move = p.side && p.entry && p.exit ? roiRange(p.side, 1, p.entry, p.exit) : null;
+      const abs = [Math.abs(rLo), Math.abs(rHi)].sort((x, y) => x - y) as [number, number];
+      if (move && move[0] > 0) [rLo, rHi] = abs;
+      else if (move && move[1] < 0) [rLo, rHi] = [-abs[1], -abs[0]];
+      else signKnown = false;
+      if (move && (move[0] > 0 || move[1] < 0)) signKnown = amount.signed;
+    }
     const products = [mLo * rLo, mLo * rHi, mHi * rLo, mHi * rHi].map((v) => v / 100);
     const eLo = Math.min(...products);
     const eHi = Math.max(...products);
-    const expected = (p.margin.value * p.pct.value) / 100;
+    const expected = (p.margin.value * ((rLo + rHi) / 2)) / 100;
     const formula = `${p.margin.text} × ${p.pct.text} = ${fmtSig(expected)}`;
     // Round-trip fees on the position's value: below this, opposite signs are just fees on a tiny move.
     const feeScale = p.leverage ? p.margin.value * p.leverage * 0.003 : 0;
@@ -184,10 +218,12 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
     const dollarContract = p.symbol?.quote === "USDT" || p.symbol?.quote === "USDC";
     const dollarAmount = !p.pnlCurrency || /^(?:USDT|USDC|USD|US\$|\$)$/i.test(p.pnlCurrency.trim());
     const plain = !amount.foreignUnit && !p.margin.foreignUnit && !p.pct.foreignUnit;
-    const marginIsInitial = !p.size || !p.leverage || sizeRatio(p)!.matches;
+    // Only a card that shows size, margin and leverage agreeing proves the Margin column is the
+    // initial margin (a topped-up isolated position shows more there than ROI is computed on).
+    const marginIsInitial = sizeRatio(p)?.matches === true;
     const canFail = dollarContract && dollarAmount && plain && marginIsInitial;
     const scaleSuspects = [1e3, 1e4, 1e6, 1e8, ...(p.exit ? [p.exit.value] : [])];
-    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail, feeScale, scaleSuspects });
+    return judgeAmount(title, amount, eLo, eHi, formula, "margin × PnL %", { canFail, feeScale, scaleSuspects, signKnown });
   }
 
   if (p.size && p.entry && p.exit && p.side) {
@@ -219,6 +255,7 @@ export function checkPnlAmount(p: ParsedCard): CheckResult {
       canFail: false,
       feeScale: 0,
       scaleSuspects: [],
+      signKnown: amount.signed,
     });
   }
   return { id: "pnl_amount", status: "skipped", title, summary: "Not checked: the card has no margin or position size to compare with.", evidence: [] };
@@ -231,7 +268,7 @@ function judgeAmount(
   eHi: number,
   formula: string,
   what: string,
-  opts: { canFail: boolean; feeScale: number; scaleSuspects: number[] },
+  opts: { canFail: boolean; feeScale: number; scaleSuspects: number[]; signKnown: boolean },
 ): CheckResult {
   const [aLo, aHi] = interval(amount);
   const evidence = [{ kind: "formula" as const, text: formula }];
@@ -246,7 +283,7 @@ function judgeAmount(
       : { id: "pnl_amount", status: "warn", title, summary: `${amount.text} differs from ${what} (about ${fmtSig(expectedMid)}).`, evidence };
   }
   // A loss shown only in red has no sign: then only the size of the amount is compared.
-  if (amount.signed && Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
+  if (opts.signKnown && Math.sign(amount.value) !== Math.sign(expectedMid) && Math.abs(amount.value) > amount.halfStep) {
     const clear = opts.canFail && Math.abs(amount.value) > opts.feeScale && Math.abs(expectedMid) > opts.feeScale;
     return clear
       ? { id: "pnl_amount", status: "fail", title, summary: `The card shows ${amount.text}, but ${what} gives ${fmtSig(expectedMid)}: the signs differ.`, evidence }

@@ -33,7 +33,8 @@ export const CardFieldsSchema = z.object({
   timezoneText: text,
 });
 
-const time = z.number().int().positive().nullable().optional();
+/** Times in ms UTC: nothing before 2017 (no perp history to compare with), nothing years ahead. */
+const time = z.number().int().min(Date.UTC(2017, 0, 1)).max(Date.UTC(2100, 0, 1)).nullable().optional();
 
 export const CheckRequestSchema = z.object({
   fields: CardFieldsSchema,
@@ -65,7 +66,9 @@ function clients() {
 
 export async function checkCard(req: CheckRequest, now: number, deps = clients()): Promise<CheckResponse> {
   const fields: CardFields = req.fields;
-  const data = await gatherMarketData(fields, { coinId: req.coinId ?? null, postSeenAt: req.postSeenAt ?? null }, { coingecko: deps.coingecko, venues: deps.venues, now });
-  const report = runChecks(fields, data, { now, postSeenAt: req.postSeenAt ?? null, entryTime: req.entryTime ?? null, exitTime: req.exitTime ?? null });
+  // A post cannot be seen in the future: such a time is ignored rather than trusted.
+  const postSeenAt = req.postSeenAt != null && req.postSeenAt <= now + 86_400_000 ? req.postSeenAt : null;
+  const data = await gatherMarketData(fields, { coinId: req.coinId ?? null, postSeenAt }, { coingecko: deps.coingecko, venues: deps.venues, now });
+  const report = runChecks(fields, data, { now, postSeenAt, entryTime: req.entryTime ?? null, exitTime: req.exitTime ?? null });
   return { report, coin: data.coin, notes: data.notes, checkedAt: now };
 }

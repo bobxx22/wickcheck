@@ -84,29 +84,35 @@ type BingxRow = { open: string; close: string; high: string; low: string; time?:
 type BingxResp = { code: number; msg?: string; data?: BingxRow[] };
 type PhoenixRow = { time: number; low: number; high: number; open: number; close: number; markLow?: number; markHigh?: number; markOpen?: number; markClose?: number; tradeCount?: number | null };
 
+interface Paged {
+  candles: Candle[];
+  /** Every page answered and the paging reached the start of the request or of the history. */
+  complete: boolean;
+}
+
 /** Page backwards from `to` until `from`, since every venue returns the newest candles first. */
-async function pageBackwards(
-  req: VenueRequest,
-  limit: number,
-  fetchPage: (from: number, to: number) => Promise<Candle[] | null>,
-): Promise<Candle[] | null> {
+async function pageBackwards(req: VenueRequest, limit: number, fetchPage: (from: number, to: number) => Promise<Candle[] | null>): Promise<Paged | null> {
   const res = RES[req.interval];
   const out: Candle[] = [];
   let end = req.to;
-  for (let page = 0; page < 6 && end > req.from; page++) {
+  for (let page = 0; page < 6; page++) {
+    if (end <= req.from) return { candles: out, complete: true };
     const rows = await fetchPage(req.from, end);
-    if (rows == null) return page === 0 ? null : out;
+    if (rows == null) return page === 0 ? null : { candles: out, complete: false };
     out.push(...rows);
-    if (rows.length < limit || rows.length === 0) break;
+    if (rows.length < limit || rows.length === 0) return { candles: out, complete: true };
     const oldest = Math.min(...rows.map((c) => c.t));
     end = oldest - res;
   }
-  return out;
+  // Six full pages and still not at the start: the history is longer than what was read.
+  return { candles: out, complete: end <= req.from };
 }
 
 export interface CandlePair {
   last: Series | null;
   mark: Series | null;
+  /** Both series were read to the start of the request or of the venue's history. */
+  complete?: boolean;
 }
 
 export class VenueClient {
@@ -135,27 +141,32 @@ export class VenueClient {
       async () => {
         if (req.venue === "phoenix") return this.phoenix(req);
         const [last, mark] = await Promise.all([this.one(req, "last"), this.one(req, "mark")]);
-        return { last, mark };
+        return { last: last?.series ?? null, mark: mark?.series ?? null, complete: !!last?.complete && !!mark?.complete };
       },
-      // An empty or failed answer is not kept: the next check asks again.
-      (v) => v.last != null || v.mark != null,
+      // An answer without the traded price is not kept: a failed half would hide its wicks for hours.
+      (v) => v.last != null || (req.venue === "phoenix" && v.mark != null),
     );
   }
 
-  /** The contract's daily candles since the venue listed it: every wick that venue printed. */
+  /**
+   * The contract's daily candles since the venue listed it: every wick that venue printed. Flagged
+   * "since listing" only when every page answered, so a cut-short history is never taken as whole.
+   */
   async sinceListing(venue: VenueId, contract: VenueContract, now: number): Promise<CandlePair> {
     const to = Math.ceil(now / DAY) * DAY;
     const pair = await this.candles({ venue, symbol: contract.symbol, category: contract.category, interval: "1d", from: HISTORY_START, to });
-    const mark = (s: Series | null): Series | null => (s ? { ...s, sinceListing: true, label: `${VENUE_NAME[venue]} ${contract.symbol} daily ${s.kind} price since listing` } : null);
-    return { last: mark(pair.last), mark: mark(pair.mark) };
+    const whole = pair.complete === true;
+    const mark = (s: Series | null): Series | null =>
+      s ? { ...s, sinceListing: whole, label: `${VENUE_NAME[venue]} ${contract.symbol} daily ${s.kind} price ${whole ? "since listing" : `from ${new Date(s.candles[0]!.t).toISOString().slice(0, 10)}`}` } : null;
+    return { last: mark(pair.last), mark: mark(pair.mark), complete: whole };
   }
 
-  private async one(req: VenueRequest, kind: "last" | "mark"): Promise<Series | null> {
-    const candles = req.venue === "bybit" ? await this.bybit(req, kind) : await this.bingx(req, kind);
-    return candles ? build(req, kind, candles, this.now()) : null;
+  private async one(req: VenueRequest, kind: "last" | "mark"): Promise<{ series: Series | null; complete: boolean } | null> {
+    const paged = req.venue === "bybit" ? await this.bybit(req, kind) : await this.bingx(req, kind);
+    return paged ? { series: build(req, kind, paged.candles, this.now()), complete: paged.complete } : null;
   }
 
-  private bybit(req: VenueRequest, kind: "last" | "mark"): Promise<Candle[] | null> {
+  private bybit(req: VenueRequest, kind: "last" | "mark"): Promise<Paged | null> {
     const path = kind === "mark" ? "/v5/market/mark-price-kline" : "/v5/market/kline";
     const interval = req.interval === "1m" ? "1" : req.interval === "1h" ? "60" : "D";
     return pageBackwards(req, 1000, async (from, to) => {
@@ -166,7 +177,7 @@ export class VenueClient {
     });
   }
 
-  private bingx(req: VenueRequest, kind: "last" | "mark"): Promise<Candle[] | null> {
+  private bingx(req: VenueRequest, kind: "last" | "mark"): Promise<Paged | null> {
     const path = kind === "mark" ? "/openApi/swap/v1/market/markPriceKlines" : "/openApi/swap/v3/quote/klines";
     const limit = req.interval === "1m" ? 1440 : 1000;
     return pageBackwards(req, limit, async (from, to) => {
@@ -202,7 +213,10 @@ export class VenueClient {
     if (lastSeries && rows.length && req.interval !== "1d") {
       lastSeries.coverage = { from: Math.max(sub.from, Math.min(...rows.map((r) => r.time))), to: Math.min(req.to, now) };
     }
-    return { last: lastSeries, mark: build(sub, "mark", mark, now) };
+    // One call: complete when it reached the requested start, returned less than a full page, or
+    // the first trade comes well after the start of the padded answer.
+    const complete = from <= req.from || rows.length < limit || (traded.length > 0 && traded[0]!.time > from + res);
+    return { last: lastSeries, mark: build(sub, "mark", mark, now), complete };
   }
 
   /** The CoinGecko id Phoenix itself assigns to a market. */

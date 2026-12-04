@@ -65,7 +65,7 @@ describe("an undated card", () => {
   it("notices prices that appeared only after the post", () => {
     const r = runChecks(LONG, data, { now: NOW, postSeenAt: EP_END - 10 * DAY });
     expect(check(r, "freshness").status).toBe("warn");
-    expect(check(r, "freshness").summary).toMatch(/only after/);
+    expect(check(r, "freshness").summary).toMatch(/traded there later/);
   });
 });
 
@@ -83,12 +83,12 @@ describe("a price the coin never had", () => {
   });
   const onBybit = (hi: number) => ({ venue: { id: "bybit" as const, symbol: "TSTUSDT", series: [bybitDaily(hi)] } });
 
-  it("is a mismatch when the card's own exchange never traded the price", () => {
+  it("shows that the card's own exchange never traded the price, without calling it a mismatch", () => {
+    // Averages after partial closes, or a dated future checked on the perpetual, can look like this.
     const r = runChecks({ ...fake, platform: "Bybit" }, market([cgHourly(MIDS), fourDay], onBybit(12)), { now: NOW });
-    expect(check(r, "exit_history").status).toBe("fail");
+    expect(check(r, "exit_history").status).toBe("inconclusive");
     expect(check(r, "exit_history").summary).toMatch(/Bybit never traded/);
-    expect(r.verdict).toBe("mismatch");
-    expect(r.verdictLabel).toBe("Doesn't match the market");
+    expect(r.verdict).toBe("not_enough_data");
   });
 
   it("is not counted on CoinGecko's word alone: one exchange's wick can go past it", () => {
@@ -142,6 +142,8 @@ describe("a dated card", () => {
   const at = (iso: string) => (Date.parse(iso) - from) / MINUTE;
   bars[at("2026-11-04T17:57:00Z")] = [632.37, 633.55];
   bars[at("2026-11-04T15:23:00Z")] = [643.49, 644.33];
+  bars[at("2026-11-04T14:57:00Z")] = [643.6, 644.4]; // the entry price at 20:57 in UTC+6
+  bars[at("2026-11-04T14:56:00Z")] = [643.6, 644.4];
   const venue = series({ bars, start: from, res: MINUTE, source: "bingx", label: "BingX XMR-USDT 1-minute last price" });
   const agg = cgHourly(repeat(600, 2160));
   const data = market([agg], { venue: { id: "bingx", symbol: "XMR-USDT", series: [venue] } });
@@ -166,6 +168,13 @@ describe("a dated card", () => {
     expect(pt.summary).not.toContain("UTC+2");
     expect(r.verdict).toBe("no_contradictions");
     expect(check(r, "liq_path").status).toBe("pass");
+  });
+
+  it("does not pass a live card on the entry alone: this app prints the live price", () => {
+    // The exit was edited; the entry 644.33 still fits 15:23Z at some time zone.
+    const r = runChecks({ ...xmr, exitPrice: "614.50", pnlPercent: "+231.18%" }, data, { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
+    expect(check(r, "printed_time").summary).toMatch(/not at the live price/);
   });
 
   it("is a mismatch when the printed date was moved", () => {
@@ -241,22 +250,35 @@ describe("an old BingX card without a year", () => {
     covering(2025, 4, 11, 13),
     covering(2024, 4, 11, 11),
   ];
-  // 4-day candles since 2020 at 5-10, except the one holding 2023-11-04 (index 350: Nov 1-5, 2023).
-  const history = (priceIn2023: number) => ({
-    ...series({ bars: Array.from({ length: 400 }, (_, i) => (i === 350 ? [priceIn2023, priceIn2023 * 1.05] : [5, 10]) as [number, number]), start: Date.UTC(2020, 0, 1), res: 4 * DAY, label: "CoinGecko candles since listing" }),
+  // BingX's own daily candles since 2021-01-01 at 5-10, except on 2023-11-04 (day 1037).
+  const listed = Date.UTC(2021, 0, 1);
+  const bingxDaily = (priceIn2023: number) => ({
+    ...series({
+      bars: Array.from({ length: Math.ceil((NOW - listed) / DAY) }, (_, i) => (i === 1037 ? [priceIn2023, priceIn2023 * 1.05] : [5, 10]) as [number, number]),
+      start: listed,
+      res: DAY,
+      source: "bingx",
+      label: "BingX LINK-USDT daily last price since listing",
+    }),
     sinceListing: true,
   });
+  const onBingx = (priceIn2023: number) => ({ venue: { id: "bingx" as const, symbol: "LINK-USDT", series: [bingxDaily(priceIn2023)] } });
 
-  it("can still be a mismatch when every year since listing is ruled out", () => {
-    const r = runChecks(link, market([...recent, history(5)]), { now: NOW });
+  it("can still be a mismatch when the exchange's own history rules out every year", () => {
+    const r = runChecks(link, market(recent, onBingx(5)), { now: NOW });
     expect(check(r, "printed_time").status).toBe("fail");
+    expect(check(r, "printed_time").summary).toMatch(/BingX's own candles/);
   });
 
-  it("is not counted when the coin was at those prices on that day in an older year", () => {
-    // The 4-day candle around 2023-11-04 holds 21.
-    const r = runChecks(link, market([...recent, history(20.5)]), { now: NOW });
+  it("is not counted when the exchange traded those prices on that day in an older year", () => {
+    const r = runChecks(link, market(recent, onBingx(20.5)), { now: NOW });
     expect(check(r, "printed_time").status).toBe("inconclusive");
-    expect(check(r, "printed_time").summary).toMatch(/prices fit 20/);
+    expect(check(r, "printed_time").summary).toMatch(/prices fit 2023/);
+  });
+
+  it("is not counted when only CoinGecko decided some readings", () => {
+    const r = runChecks(link, market(recent, { venue: { id: "bingx" as const, symbol: "LINK-USDT", series: [] } }), { now: NOW });
+    expect(check(r, "printed_time").status).toBe("inconclusive");
   });
 
   it("is not counted without the coin's history", () => {
@@ -303,6 +325,16 @@ describe("liquidation", () => {
     const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
     expect(check(r, "liq_open").status).toBe("fail");
     expect(r.verdict).toBe("mismatch");
+  });
+
+  it("only warns when the card shows the last price: liquidation follows the mark", () => {
+    const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPriceLabel: "last", exitPrice: "5.00", pnlPercent: "-500.00%", liquidationPrice: "6.00" }), EMPTY_MARKET, { now: NOW });
+    expect(check(r, "liq_open").status).toBe("warn");
+  });
+
+  it("only warns when a field reads fine in the other number format", () => {
+    const r = runChecks(card({ ...LONG, marginMode: "isolated", exitPrice: "11.00", liquidationPrice: "9,500" }), EMPTY_MARKET, { now: NOW });
+    expect(check(r, "liq_open").status).toBe("warn");
   });
 
   it("only warns on cross margin, where the price belongs to the whole account (hedge mode)", () => {

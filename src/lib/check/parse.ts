@@ -17,14 +17,16 @@ const SPACES = /[\s   '’]/g;
 /** Minus signs and dashes (after NFKC): hyphens, figure dash, en and em dashes, minus, heavy minus, small em dash. */
 const DASHES = /[‐‑‒–—−➖﹘]/g;
 const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
+const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 
 /**
- * Some apps print tiny prices as 0.0₄5123: the subscript is the number of zeros right after the
- * decimal point. Expand that form (before NFKC, which would turn the subscript into a plain digit).
+ * Some apps print tiny prices as 0.0₄5123 (or with a superscript count): the small digit is the
+ * number of zeros right after the decimal point. Expand that form before NFKC, which would turn the
+ * small digit into a plain one.
  */
 function expandSubscriptZeros(s: string): string {
-  return s.replace(/0([.,])0([₀-₉]+)(\d+)/g, (_m, sep: string, sub: string, digits: string) => {
-    const zeros = Number([...sub].map((ch) => SUBSCRIPT.indexOf(ch)).join(""));
+  return s.replace(/0([.,])0([₀-₉⁰¹²³⁴-⁹]+)(\d+)/g, (_m, sep: string, sub: string, digits: string) => {
+    const zeros = Number([...sub].map((ch) => (SUBSCRIPT.includes(ch) ? SUBSCRIPT.indexOf(ch) : SUPERSCRIPT.indexOf(ch))).join(""));
     return `0${sep}${"0".repeat(zeros)}${digits}`;
   });
 }
@@ -38,8 +40,11 @@ function clean(raw: string): string {
   return normalize(raw).replace(SPACES, "");
 }
 
-/** The number inside a printed value, with an optional leading separator (".85") and exponent. */
-const NUMBER = /[.,]?\d[\d.,]*(?:[eE][+-]?\d+)?/;
+/**
+ * The number inside a printed value, with an optional exponent. A leading separator (".85") counts
+ * only at the start or after a sign, currency or bracket: in "Liq. 3.726" the dot ends the label.
+ */
+const NUMBER = /(?:(?<=^|[-+$(▲▼↑↓≈~])[.,])?\d[\d.,]*(?:[eE][+-]?\d+)?/;
 
 /**
  * Which character is the decimal separator on this card, for numbers that cannot tell on their own
@@ -101,7 +106,9 @@ export function parsePrinted(raw: string | null | undefined, cardSep: "." | "," 
   if (!m) return null;
   const before = s.slice(0, m.index);
   const after = s.slice(m.index + m[0].length);
-  const negative = /[-▼↓🔻]/u.test(before) || (before.includes("(") && after.includes(")"));
+  // Brackets are not a minus here: cards print "+5.4265(+217.06%)". A bracketed value with no sign
+  // is simply unsigned, and unsigned values are compared either way.
+  const negative = /[-▼↓🔻]/u.test(before);
   const signed = negative || /[+▲↑]/u.test(before);
 
   let body = m[0];
@@ -205,6 +212,28 @@ export interface ParsedSymbol {
   printedBase: string;
   /** The coin was printed with a lowercase k (kPEPE): Hyperliquid and Phoenix style. */
   kilo: boolean;
+  /** The name may be a coin-margined (inverse) contract: quoted in USD, or USD without T or C after it. */
+  maybeInverse: boolean;
+  /** Another way to split a run-together name ending in BUSD or TUSD: BTCBUSD is BTC/BUSD, not BTCB/USD. */
+  altBase: string | null;
+}
+
+/**
+ * The contract part of a printed name: the first word, plus following words that are only a quote
+ * or a separator ("BTC / USDT"), cut at the first character a contract name cannot hold
+ * ("BNBUSD 永续" -> "BNBUSD", "BTCUSD·Perp" -> "BTCUSD", "BTCUSD (Coin-M)" -> "BTCUSD").
+ */
+function contractPart(normalized: string): string {
+  const words = normalized.trim().split(/\s+/);
+  let s = words[0] ?? "";
+  for (const w of words.slice(1)) {
+    if (/^[/\-_:]?(?:USDT|USDC|USD|FDUSD|BUSD|TUSD|USDE)?$/i.test(w) || /^[/\-_:]$/.test(w)) s += w;
+    else if (/^[/\-_:]?(?:PERPETUAL|PERP|SWAP)$/i.test(w)) s += w.startsWith("-") || w.startsWith("_") ? w : `-${w}`;
+    else if (/^(?:BI-?)?QUARTERLY$|^\d{4,6}$|^\d{1,2}[A-Z]{3}\d{2}$/i.test(w)) s += `_${w}`;
+    else break;
+  }
+  const cut = /[^A-Za-z0-9/_\-.:]/.exec(s);
+  return (cut ? s.slice(0, cut.index) : s).replace(/[.:_\-/]+$/, "");
 }
 
 /** Quotes found at the end of a run-together name. USD comes before the rarer stablecoins: DOTUSD is DOT. */
@@ -228,19 +257,25 @@ function normalizeQuote(q: string): ParsedSymbol["quote"] {
  */
 export function parseSymbol(raw: string | null | undefined): ParsedSymbol | null {
   if (!raw) return null;
-  const compact = normalize(raw).replace(SPACES, "");
+  const compact = contractPart(normalize(raw));
   const kilo = /^k[A-Z0-9]{2,}/.test(compact);
   let s = compact.toUpperCase();
   if (kilo) s = s.slice(1);
   s = s.replace(/:USDT$|:USDC$|:USD$/, "");
   s = s.replace(/[-_.]P$/, ""); // BTCUSDT.P
+  s = s.replace(/_(?:DMCBL|CMCBL|UMCBL)$/, ""); // Bitget's old names: BTCUSD_DMCBL, BTCUSDT_UMCBL
   // Delivery futures: a quarter word or a delivery date after the quote.
   s = s.replace(/[-_]?(?:BI-?)?QUARTERLY.*$|[-_]?(?:CURRENT|NEXT)_?QUARTER$/, "");
   s = s.replace(/(USD[TC]?)(?:[-_]?\d{4,6}|[-_]\d{1,2}[A-Z]{3}\d{2}|[FGHJKMNQUVXZ]\d{2})$/, "$1");
-  const coinMarginedPerp = /^[A-Z0-9]+-PERPETUAL$/.test(s); // Deribit: inverse, quoted in USD
+  // Deribit: BTC-PERPETUAL and dated BTC-27JUN25 are coin-margined, quoted in USD.
+  const deribit = /^[A-Z0-9]+-(?:PERPETUAL|\d{1,2}[A-Z]{3}\d{2})$/.test(s);
+  if (deribit) s = s.replace(/-.*$/, "");
+  // KuCoin: XBTUSDTM is USDT-margined, XBTUSDM coin-margined.
+  s = s.replace(/USDTM$/, "USDT").replace(/USDCM$/, "USDC").replace(/(?<=[A-Z0-9])USDM$/, "USD");
   s = s.replace(/[-_]?(?:PERPETUAL|PERP|SWAP|UMCBL)$/, "");
   let base = s;
   let quote: ParsedSymbol["quote"] = null;
+  let altBase: string | null = null;
   const parts = s.split(/[-/_]/).filter(Boolean);
   if (parts.length >= 2) {
     base = parts[0]!;
@@ -253,8 +288,9 @@ export function parseSymbol(raw: string | null | undefined): ParsedSymbol | null
         break;
       }
     }
+    if (/^[A-Z0-9]{2,}[BT]USD$/.test(s)) altBase = s.slice(0, -4);
   }
-  if (coinMarginedPerp && quote == null) quote = "USD";
+  if (deribit && quote == null) quote = "USD";
   base = base.replace(/[^A-Z0-9]/g, "");
   if (!base) return null;
   const printedBase = base;
@@ -271,7 +307,8 @@ export function parseSymbol(raw: string | null | undefined): ParsedSymbol | null
     }
   }
   base = ALIASES[base] ?? base;
-  return { raw, base, quote, multiplier, printedBase, kilo };
+  const maybeInverse = quote === "USD" || (quote !== "USDT" && quote !== "USDC" && /USD(?![TCE])/i.test(normalize(raw)));
+  return { raw, base, quote, multiplier, printedBase, kilo, maybeInverse, altBase: altBase ? (ALIASES[altBase] ?? altBase) : null };
 }
 
 export interface ParsedCard {
