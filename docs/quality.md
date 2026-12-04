@@ -1,6 +1,6 @@
 # Quality check results
 
-Run 2026-12-04 06:22 UTC on commit `f287c51`, following [the plan](quality-plan.md). Market data is live at run time; the run's data is saved locally under `.cache/quality/2026-12-04T06-22-22-697Z`.
+Run 2026-12-04 06:22 UTC on commit `16b3228`, following [the plan](quality-plan.md). Market data is live at run time; the run's data is saved locally under `.cache/quality/2026-12-04T06-22-22-697Z`.
 
 ## False accusations
 
@@ -63,11 +63,11 @@ If each genuine card had been posted at the time of the run (the question "when 
 
 ## Deviations from the plan
 
-- This is the third run. The first (commit `8686734`, the tagged plan) and the second (`f815fbf`,
+- This is the third run. The first (commit `0d60b22`, the tagged plan) and the second (`02db172`,
   garbled quotes and dashes in explanations fixed, no logic changed) gave the same counts in every
   row.
 - Between the second and this run, two guards against false accusations were added after reading
-  the code for risks, not after the results (`f287c51`): a price that never traded is not called
+  the code for risks, not after the results (`16b3228`): a price that never traded is not called
   impossible when the other reading of its number (7,081 as 7.081) did trade, and live positions
   may sit below the plain formula by the fees that perp DEXes take from live PnL. The counts did
   not change.
