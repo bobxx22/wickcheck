@@ -197,11 +197,24 @@ export interface Episode {
   distance: number;
 }
 
-export interface ChartData {
+/** One set of candles the chart can show: intervals are built from it in the browser. */
+export interface ChartView {
   source: string;
   resolutionMs: number;
   candles: Candle[];
-  markers: { label: string; price: number; t: number | null }[];
+  /** A card price times this is the same price on this view's scale (USDT to USD, per coin). */
+  factor: number;
+}
+
+export interface ChartData {
+  source: string;
+  resolutionMs: number;
+  /** Candles around the moment the market was last at the card's price (the first view's scale). */
+  candles: Candle[];
+  /** price: on the first view's scale; value: the card's own number. */
+  markers: { label: string; price: number; value: number; t: number | null }[];
+  /** The first is the one the candles above come from; the others are finer or coarser. */
+  views: ChartView[];
 }
 
 export interface CheckReport {

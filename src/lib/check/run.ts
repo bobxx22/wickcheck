@@ -859,6 +859,13 @@ function checkFreshness(c: Ctx): { result: CheckResult; exitRef: Episode | null 
   return { result: { id: "freshness", status, title, summary, evidence }, exitRef: shown };
 }
 
+/** How many candles of each kind the chart gets, around the marked time. */
+const VIEW_SPAN = { minute: 720, hour: 1100, day: 2000 } as const;
+
+function viewClass(s: Series): keyof typeof VIEW_SPAN {
+  return s.resolutionMs < HOUR ? "minute" : s.resolutionMs < DAY ? "hour" : "day";
+}
+
 function buildChart(c: Ctx, exitRef: Episode | null): ChartData | null {
   const { p, pc, all } = c;
   const series = exitRef ? all.find((s) => s.label === exitRef.seriesLabel) : (c.agg[0] ?? c.venue[0]);
@@ -867,10 +874,27 @@ function buildChart(c: Ctx, exitRef: Episode | null): ChartData | null {
   const candles = sliceAround(series, t);
   const f = pc.factor(series, t);
   const markers: ChartData["markers"] = [];
-  if (p.entry) markers.push({ label: "Entry", price: p.entry.value * f, t: null });
-  if (p.exit) markers.push({ label: p.isOpen ? "Current" : "Exit", price: p.exit.value * f, t: exitRef?.end ?? null });
-  if (p.liq) markers.push({ label: "Liquidation", price: p.liq.value * f, t: null });
-  return { source: displayName(series.label), resolutionMs: series.resolutionMs, candles, markers };
+  if (p.entry) markers.push({ label: "Entry", price: p.entry.value * f, value: p.entry.value, t: null });
+  if (p.exit) markers.push({ label: p.isOpen ? "Current" : "Exit", price: p.exit.value * f, value: p.exit.value, t: exitRef?.end ?? null });
+  if (p.liq) markers.push({ label: "Liquidation", price: p.liq.value * f, value: p.liq.value, t: null });
+
+  // Besides the series the price was found in, the finest and coarsest others, so the chart can
+  // offer minutes to weeks. Traded or aggregate prices before mark prices; one that holds the
+  // marked time before one that does not; venue before CoinGecko at the same resolution.
+  const usable = all.filter((s) => !s.points && s.candles.length > 1);
+  const holds = (s: Series) => s.candles[0]!.t <= t && s.candles[s.candles.length - 1]!.t + s.resolutionMs >= t;
+  const rank = (s: Series) => (s.kind === "mark" ? 2 : 0) + (holds(s) ? 0 : 4) + (s.source === "coingecko" ? 1 : 0);
+  const chosen: Series[] = [series];
+  for (const cls of ["minute", "hour", "day"] as const) {
+    if (chosen.some((s) => viewClass(s) === cls)) continue;
+    const best = usable.filter((s) => viewClass(s) === cls).sort((a, b) => rank(a) - rank(b) || a.resolutionMs - b.resolutionMs)[0];
+    if (best) chosen.push(best);
+  }
+  const views = chosen.map((s) => {
+    const n = VIEW_SPAN[viewClass(s)];
+    return { source: displayName(s.label), resolutionMs: s.resolutionMs, candles: sliceAround(s, t, n, Math.round(n / 3)), factor: pc.factor(s, t) };
+  });
+  return { source: displayName(series.label), resolutionMs: series.resolutionMs, candles, markers, views };
 }
 
 export function decideVerdict(checks: CheckResult[]): { verdict: Verdict; reasons: string[] } {

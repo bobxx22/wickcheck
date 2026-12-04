@@ -46,6 +46,10 @@ describe("an undated card", () => {
     expect(check(r, "freshness").status).toBe("info");
     expect(check(r, "freshness").summary).toContain("11 days ago");
     expect(r.chart!.candles.length).toBeGreaterThan(10);
+    // The chart can build other intervals from the whole hourly series, on its own scale.
+    expect(r.chart!.views[0]).toMatchObject({ resolutionMs: HOUR, factor: 1 });
+    expect(r.chart!.views[0]!.candles.length).toBeGreaterThan(r.chart!.candles.length);
+    expect(r.chart!.markers[0]).toMatchObject({ label: "Entry", value: 10 });
     expect(r.sources).toEqual(["CoinGecko"]);
     expect(r.disclaimer).toMatch(/careful fake/);
   });
