@@ -57,6 +57,12 @@ describe("closed trades and contract types", () => {
     expect(run({ ...closed, pnlPercent: "+150.00%" }).math.status).toBe("fail");
   });
 
+  it("allows the fees a perp DEX takes from a live position, but not a higher percent", () => {
+    const dex = card({ symbol: "SOL-PERP", side: "long", leverage: "100x", entryPrice: "100.00", exitPrice: "101.00", exitPriceLabel: "mark", positionStatus: "open" });
+    expect(run({ ...dex, pnlPercent: "+88.00%" }).math.status).toBe("pass");
+    expect(run({ ...dex, pnlPercent: "+120.00%" }).math.status).toBe("fail");
+  });
+
   it("checks losses too", () => {
     const short = card({ symbol: "SOLUSDT", side: "short", leverage: "10x", entryPrice: "100.0", exitPrice: "105.0", pnlPercent: "-50.00%", positionStatus: "open" });
     expect(run(short).math.status).toBe("pass");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SAMPLE_CARDS } from "./fixtures";
-import { inferDecimalSeparator, parseCard, parsePrinted, parseSymbol } from "./parse";
+import { alternateReading, inferDecimalSeparator, parseCard, parsePrinted, parseSymbol } from "./parse";
 
 describe("parsePrinted", () => {
   it.each([
@@ -53,6 +53,20 @@ describe("inferDecimalSeparator", () => {
     [[null, "0.41"], "."],
   ] as const)("%j -> %s", (texts, sep) => {
     expect(inferDecimalSeparator([...texts])).toBe(sep);
+  });
+});
+
+describe("alternateReading", () => {
+  it("offers the other reading of one separator before three digits", () => {
+    expect(alternateReading(parsePrinted("7,081", ".")!, ".")!.value).toBeCloseTo(7.081, 10);
+    expect(alternateReading(parsePrinted("7.081", ",")!, ",")!.value).toBeCloseTo(7.081, 10);
+    expect(alternateReading(parsePrinted("10.961", ".")!, ".")!.value).toBe(10961);
+  });
+
+  it("has none when the number is unambiguous", () => {
+    expect(alternateReading(parsePrinted("0.250", ".")!, ".")).toBeNull();
+    expect(alternateReading(parsePrinted("2,522.25", ".")!, ".")).toBeNull();
+    expect(alternateReading(parsePrinted("0.2292", ".")!, ".")).toBeNull();
   });
 });
 

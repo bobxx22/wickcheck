@@ -93,6 +93,15 @@ describe("a price the coin never had", () => {
     expect(r.verdict).toBe("not_enough_data");
   });
 
+  it("does not call a price impossible when it may be in another number format", () => {
+    // "11,000" read as eleven thousand never traded; read as 11.000 it did.
+    const comma = { ...LONG, entryPrice: "10,000", exitPrice: "11,000" };
+    const r = runChecks(comma, market([cgHourly(MIDS), fourDay]), { now: NOW });
+    expect(check(r, "exit_history").status).toBe("inconclusive");
+    expect(check(r, "exit_history").summary).toMatch(/comma for decimals/);
+    expect(r.verdict).toBe("not_enough_data");
+  });
+
   it("is a grey zone just outside the candles", () => {
     const near = { ...LONG, exitPrice: "11.20", pnlPercent: "+120.00%" }; // 1.5% above 11.033
     const r = runChecks(near, market([cgHourly(MIDS)]), { now: NOW });

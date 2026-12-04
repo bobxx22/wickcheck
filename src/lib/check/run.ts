@@ -17,7 +17,7 @@ import {
   type PriceContext,
   type WindowStatus,
 } from "./market";
-import { fmtPct, parseCard, type ParsedCard, type ParsedSymbol, type Printed } from "./parse";
+import { alternateReading, fmtPct, fmtSig, parseCard, type ParsedCard, type ParsedSymbol, type Printed } from "./parse";
 import { buildHypotheses, parseCardDatetime, parseTimezone, type TimeHypothesis } from "./time";
 import {
   VERDICT_LABEL,
@@ -285,6 +285,8 @@ function checkExitHistory(c: Ctx): HistoryOut {
       exitLatest: null,
     };
   }
+  const misread = otherReadingTraded(c, p.exit, opts.now);
+  if (misread) return { result: { id: "exit_history", status: "inconclusive", title, summary: misread, evidence }, exitLatest: null };
   const coinName = c.data.coin?.name ?? p.symbol?.base ?? "this coin";
   return {
     result: {
@@ -296,6 +298,19 @@ function checkExitHistory(c: Ctx): HistoryOut {
     },
     exitLatest: null,
   };
+}
+
+/**
+ * Before calling a price impossible: if the number reads the other way ("7,081" as 7.081 rather
+ * than 7081) and that value did trade, the card is more likely in another number format.
+ */
+function otherReadingTraded(c: Ctx, price: Printed, before: number): string | null {
+  const alt = alternateReading(price, c.p.decimalSep);
+  if (!alt) return null;
+  const b = band(alt);
+  const ep = later(c.venue.length ? latestAcross(c.venue, b, c.pc, before) : null, c.agg.length ? latestAcross(c.agg, b, c.pc, before) : null);
+  if (!ep) return null;
+  return `${price.text} as ${fmtSig(price.value)} never traded, but ${fmtSig(alt.value)} did (${describeEpisode(ep)}). If the card uses a comma for decimals, correct the field.`;
 }
 
 function checkEntryBeforeExit(c: Ctx, exitLatest: Episode | null): { result: CheckResult; entry: Episode | null } {
@@ -341,6 +356,8 @@ function checkEntryBeforeExit(c: Ctx, exitLatest: Episode | null): { result: Che
       entry: null,
     };
   }
+  const misread = otherReadingTraded(c, p.entry, ref);
+  if (misread) return { result: { id: "entry_before_exit", status: "inconclusive", title, summary: misread, evidence: [] }, entry: null };
   return {
     result: {
       id: "entry_before_exit",

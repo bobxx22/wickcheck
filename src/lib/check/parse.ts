@@ -80,6 +80,24 @@ export function parsePrinted(raw: string | null | undefined, decimalSep: "." | "
   return { text: raw.trim(), value, decimals, halfStep };
 }
 
+/**
+ * The other way to read a number whose only separator is followed by exactly three digits:
+ * "7,081" is 7081 with a comma for thousands, or 7.081 with a comma for decimals.
+ */
+export function alternateReading(p: Printed, decimalSep: "." | ","): Printed | null {
+  const s = clean(p.text);
+  const m = /\d[\d.,]*/.exec(s);
+  if (!m) return null;
+  const num = m[0].replace(/[.,]+$/, "");
+  const seps = num.match(/[.,]/g) ?? [];
+  if (seps.length !== 1) return null;
+  const [intPart, frac] = num.split(seps[0]!) as [string, string];
+  if (frac.length !== 3 || /^0*$/.test(intPart)) return null;
+  const readAsDecimal = seps[0] === decimalSep;
+  const value = readAsDecimal ? p.value * 1000 : p.value / 1000;
+  return readAsDecimal ? { text: p.text, value, decimals: 0, halfStep: 0.5 } : { text: p.text, value, decimals: 3, halfStep: 0.0005 };
+}
+
 /** The interval a printed value stands for. */
 export function interval(p: Printed): [number, number] {
   return [p.value - p.halfStep, p.value + p.halfStep];

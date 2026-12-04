@@ -4,8 +4,11 @@ import type { CheckResult, Side } from "./types";
 
 /** Fraction of the position's value; ROI moves by this times the leverage. */
 const FEES = {
-  /** Live positions: exchanges compute ROI on the initial margin, sometimes with the closing fee in it. */
-  open: { absPp: 0.5, rel: 0.03, belowPerLev: 0, abovePerLev: 0 },
+  /**
+   * Live positions: exchanges compute ROI on the initial margin; perp DEXes (Jupiter, Drift and the
+   * like) also take the opening fee and borrow fees out of the live PnL, so the card can sit below.
+   */
+  open: { absPp: 0.5, rel: 0.03, belowPerLev: 0.15, abovePerLev: 0 },
   /**
    * Closed trades: the printed result can be net of trading fees (up to about 0.06% a side at the
    * big venues, plus up to 0.05% builder fees a side on Phoenix) and funding paid or received.
@@ -101,8 +104,8 @@ export function checkMath(p: ParsedCard, platform: string | null): CheckResult {
     {
       kind: "note" as const,
       text:
-        `Accepted ${signed(window[0])}% to ${signed(window[1])}%: rounding of the printed prices` +
-        (p.isOpen ? ", plus 0.5 pp and 3% for how exchanges round ROI." : ", plus fees and funding of a closed trade."),
+        `Accepted ${signed(window[0])}% to ${signed(window[1])}%: rounding of the printed prices, 0.5 pp and 3% for how exchanges round ROI` +
+        (p.isOpen ? ", and fees already taken from a live position." : ", and the fees and funding of a closed trade."),
     },
   ];
   if (bestGap === 0) {
