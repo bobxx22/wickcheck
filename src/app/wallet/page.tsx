@@ -6,8 +6,8 @@ import { Header } from "@/components/Header";
 import { WalletView } from "@/components/WalletView";
 
 export const metadata: Metadata = {
-  title: "Wickcheck: a wallet's whole Phoenix history",
-  description: "Paste a Solana wallet and see every Phoenix perpetuals trade it closed, after fees.",
+  title: "Wickcheck: a wallet's Phoenix record",
+  description: "Paste a Solana wallet and see its Phoenix perpetuals trades, newest first, after fees.",
 };
 
 export default function WalletPage() {

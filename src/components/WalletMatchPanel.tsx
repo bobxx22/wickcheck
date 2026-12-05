@@ -247,7 +247,7 @@ export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Prop
             <p className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
               <span>Shows that a trade is in this wallet, not who owns the wallet.</span>
               <Link href={`/wallet?address=${encodeURIComponent(current.address)}`} className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-ink">
-                This wallet&apos;s whole history
+                This wallet&apos;s trades
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
               </Link>
             </p>

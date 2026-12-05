@@ -9,11 +9,13 @@ Every change was followed by a full run:
 | The tagged plan | 0 of 22 | 27 of 62 | 2 |
 | Explanations: garbled quotes and dashes fixed, no logic change | 0 of 22 | 27 of 62 | 2 |
 | A price that may be written with a decimal comma is not called impossible; live DEX positions may sit below the formula by fees | 0 of 22 | 27 of 62 | 2 |
-| First independent review: 12 findings fixed | 0 of 22 | 26 of 62 | 3 |
-| Second independent review: 36 findings, 29 of them ways to accuse a genuine card | 0 of 22 | 25 of 62 | 3 |
-| Third independent review: 36 findings, 26 of them ways to accuse a genuine card | 0 of 22 | 24 of 62 | 10 |
-| Fourth independent review, arithmetic and the third round's changes only: 15 findings, 7 of them ways to accuse a genuine card; 12 fixed, 2 refuted, 1 left open | 0 of 22 | 24 of 62 | 10 |
-| Fourth review, the other two lenses (amount and liquidation, BingX printed time): 13 findings, all ways to accuse a genuine card, 8 of them realistic; all fixed | 0 of 22 | 24 of 62 | 10 |
+| First review round: 12 findings fixed | 0 of 22 | 26 of 62 | 3 |
+| Second review round: 36 findings, 29 of them ways to accuse a genuine card | 0 of 22 | 25 of 62 | 3 |
+| Third review round: 36 findings, 26 of them ways to accuse a genuine card | 0 of 22 | 24 of 62 | 10 |
+| Fourth review round, arithmetic and the third round's changes only: 15 findings, 7 of them ways to accuse a genuine card; 12 fixed, 2 refuted, 1 left open | 0 of 22 | 24 of 62 | 10 |
+| Fourth review round, the other two lenses (amount and liquidation, BingX printed time): 13 findings, all ways to accuse a genuine card, 8 of them realistic; all fixed | 0 of 22 | 24 of 62 | 10 |
+| Review of the screens and the reading route: 14 findings, all fixed; the checks' rules unchanged (commit `8d1a5e0`) | 0 of 22 | 24 of 62 | 10 |
+| Rerun after the chart, wallet and share changes and their review (commit `9c558a3`, market data of 2026-12-05). Two edited copies moved from "Not enough data" to "No contradictions found": in the day since the previous run, JTO fell to the first one's edited exit and BTW rose to the second one's edited prices | 0 of 22 | 24 of 62 | 8 |
 
 What changed most:
 
@@ -41,7 +43,7 @@ What changed most:
 - **Left open:** a venue that adds received funding to a live position's PnL would print a percent
   above the formula. No such venue was confirmed, so live positions still get no allowance above it.
 - **Fewer false passes.** Edited copies that used to get "No contradictions found" now often get "Not
-  enough data" (2 then, 10 now).
+  enough data" (2 then, 8 in the latest run).
 
 ## What the numbers say
 
@@ -51,11 +53,11 @@ What changed most:
   - An inflated amount: 4 of 4.
 - **Edits that keep the arithmetic consistent are not caught from the card alone.**
   - Leverage changed together with the percent: 0 of 9.
-  - The exit moved by 3% or by 20%: 0 of 18 caught, 6 of 18 get "Not enough data".
+  - The exit moved by 3% or by 20%: 0 of 18 caught, 5 of 18 get "Not enough data".
 - **A printed time is the strongest market check (BingX cards).**
   - Dates moved by a week are caught: 2 of 2.
   - Prices scaled by 1.5 on the dated cards: 1 caught; the other gets "Not enough data" because
     those prices traded on BingX on that day of an earlier year.
   - A date moved by one day: "Not enough data", 2 of 2.
 - **The freshness question works on the same genuine cards.** Had they been posted at the time of
-  the run, six of the nine would be shown as older than the post. It never changes the verdict.
+  the run, all nine would be shown as older than the post. It never changes the verdict.

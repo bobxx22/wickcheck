@@ -33,7 +33,7 @@ const ending = (p: WalletPosition) =>
   p.status === "open" ? "open" : p.closeReason === "liquidated" ? "liquidated" : p.closeReason === "adl" ? "auto-deleveraged" : p.closeReason === "reversed" ? "reversed" : "";
 
 /**
- * A wallet's whole Phoenix perpetuals history, read only: what its closed trades add up to after
+ * A wallet's Phoenix perpetuals positions, newest first, read only: what its closed trades add up to after
  * fees and funding, the worst one, the share of winners, and the trades themselves.
  */
 export function WalletView() {
@@ -114,10 +114,10 @@ export function WalletView() {
   return (
     <section className="mx-auto max-w-[1160px] px-3.5 pt-5 pb-10 sm:px-5 sm:pt-11">
       <div className="mx-auto mb-4 max-w-[660px] text-center sm:mb-7">
-        <h1 className="text-[27px] leading-[1.1] font-medium tracking-[-0.035em] text-ink sm:text-[44px]">The whole history, not one card</h1>
+        <h1 className="text-[27px] leading-[1.1] font-medium tracking-[-0.035em] text-ink sm:text-[44px]">The record, not one card</h1>
         <p className="mt-2 text-[14px] leading-[1.45] text-ink-2 sm:text-[17px]">
-          Paste a Solana wallet to see every Phoenix perpetuals trade it closed: the result after fees, the worst trade, the share of winners. Read only: nothing to
-          connect or sign.
+          Paste a Solana wallet to see its Phoenix perpetuals trades, newest first: the result after fees, the worst trade, the share of winners. Read only: nothing
+          to connect or sign.
         </p>
       </div>
 
