@@ -1,5 +1,5 @@
 import { CircleCheck, CircleExclamationPoint, CircleQuestionMark, RefreshCw } from "lucide-react";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import type { CheckReport } from "@/lib/check/types";
 import { VERDICT_STYLE } from "@/lib/client/format";
@@ -14,10 +14,12 @@ interface Props {
   failure?: string | null;
   onRetry: () => void;
   headingRef?: Ref<HTMLHeadingElement>;
+  /** Under the limit: the share actions, only while the verdict is current. */
+  footer?: ReactNode;
 }
 
 /** One large verdict, why, and the limit of the check right under it. */
-export function VerdictPanel({ report, stale, failure, onRetry, headingRef }: Props) {
+export function VerdictPanel({ report, stale, failure, onRetry, headingRef, footer }: Props) {
   const style = VERDICT_STYLE[report.verdict];
   const Icon = ICON[report.verdict];
   // A pass lists every check that agreed: the first few say enough.
@@ -61,6 +63,7 @@ export function VerdictPanel({ report, stale, failure, onRetry, headingRef }: Pr
           </ul>
         )}
         <p className="inset mt-4 px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-ink-2">{report.disclaimer}</p>
+        {!stale && footer}
       </div>
     </section>
   );

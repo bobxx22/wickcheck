@@ -24,6 +24,12 @@ export function fmtUtc(t: number, now = Date.now()): string {
   return `${fmtDay(t, now)}, ${fmtClock(t)} UTC`;
 }
 
+/** "Dec 5, 2026, 18:20 UTC": always with the year, for something kept or passed on. */
+export function fmtUtcFull(t: number): string {
+  const d = new Date(t);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}, ${fmtClock(t)} UTC`;
+}
+
 /** "Dec 4, 05:00–13:00 UTC", "Oct 21, 19:00 – Oct 22, 03:00 UTC", "Oct 2 – Oct 5". */
 export function fmtSpan(e: Pick<Episode, "start" | "end" | "resolutionMs">, now = Date.now()): string {
   if (e.resolutionMs >= DAY) return `${fmtDay(e.start, now)} – ${fmtDay(e.end - 1, now)}`;

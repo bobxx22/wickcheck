@@ -1,10 +1,11 @@
 "use client";
 
-import { CircleExclamationPoint, ClipboardPaste, Clock, PencilLine, RefreshCw, RotateCcw, ShieldCheck, TriangleExclamationPoint, Upload } from "lucide-react";
+import { CircleExclamationPoint, ClipboardPaste, Clock, Link2, PencilLine, RefreshCw, RotateCcw, ShieldCheck, TriangleExclamationPoint, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EMPTY_CARD, type CardFields } from "@/lib/check/types";
 import { prepareImage } from "@/lib/client/prepare-image";
+import { decodeShared, type Shared } from "@/lib/client/share-link";
 import { EXAMPLES, type Example } from "@/lib/examples";
 import type { CheckResponse } from "@/lib/server/check-card";
 import type { ReadResponse } from "@/lib/server/read-image";
@@ -15,9 +16,10 @@ import { FieldsForm } from "./FieldsForm";
 import { LastSeenPanel, type Seen } from "./LastSeenPanel";
 import { PriceChart } from "./PriceChart";
 import { SampleCard } from "./SampleCard";
+import { ShareBar } from "./ShareBar";
 import { VerdictPanel } from "./VerdictPanel";
 
-type Source = { kind: "image"; url: string } | { kind: "example"; example: Example } | { kind: "manual" };
+type Source = { kind: "image"; url: string } | { kind: "example"; example: Example } | { kind: "manual" } | { kind: "link" };
 type Step = "reading" | "checking" | null;
 
 /** What a check was asked about. A report is shown as current only while the screen still asks the same. */
@@ -321,6 +323,32 @@ export function Checker() {
     [begin, runCheck],
   );
 
+  /** Numbers from a shared link: shown as they came and checked again here, never trusted. */
+  const loadShared = useCallback(
+    async (shared: Shared) => {
+      const card = begin({ kind: "link" });
+      latest.current = { fields: shared.fields, seenAt: shared.seenAt, seenFrom: shared.seenFrom, coinId: shared.coinId };
+      setFields(shared.fields);
+      setCoinId(shared.coinId);
+      setSeen(shared.seenAt != null ? { t: shared.seenAt, from: shared.seenFrom, how: "picked" } : null);
+      const done = await runCheck(latest.current, false);
+      if (done && generation.current === card) setTook(performance.now() - startedAt.current);
+    },
+    [begin, runCheck],
+  );
+
+  // A link to a result carries its numbers in the address; the address is cleaned once they are
+  // taken. After the first render, and only once even when React runs effects twice in development.
+  useEffect(() => {
+    const shared = decodeShared(window.location.search);
+    if (!shared) return;
+    const timer = setTimeout(() => {
+      window.history.replaceState(null, "", window.location.pathname);
+      void loadShared(shared);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadShared]);
+
   function reset() {
     begin({ kind: "manual" });
     focusHome.current = true;
@@ -559,7 +587,14 @@ export function Checker() {
             </div>
           ) : report && answer ? (
             <>
-              <VerdictPanel report={report} stale={stale} failure={error} onRetry={checkNow} headingRef={verdictHeading} />
+              <VerdictPanel
+                report={report}
+                stale={stale}
+                failure={error}
+                onRetry={checkNow}
+                headingRef={verdictHeading}
+                footer={<ShareBar key={answer.data.checkedAt} report={report} asked={answer.asked} checkedAt={answer.data.checkedAt} />}
+              />
               <div className={stale ? "space-y-4 opacity-55" : "space-y-4"}>
                 <LastSeenPanel report={report} seen={seen} reportBeforePost={answer.asked.seenAt != null} onSeen={changeSeen} />
                 {report.chart && (
@@ -622,10 +657,21 @@ export function Checker() {
             </div>
           )}
           {source.kind === "example" && <SampleCard example={source.example} />}
+          {source.kind === "link" && (
+            <div className="panel p-4">
+              <div className="flex items-center gap-1.5">
+                <Link2 className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                <span className="eyebrow">From a shared link</span>
+              </div>
+              <p className="mt-1.5 text-[12.5px] leading-[1.45] text-ink-2">
+                These numbers came in a link and were checked again just now, here. The link carries no screenshot, so nothing shows that a card printed them.
+              </p>
+            </div>
+          )}
           {answer?.data.coin && <CoinPicker coin={answer.data.coin} selected={coinId} onPick={pickCoin} />}
           <div className="panel p-4">
             <div className="mb-3">
-              <div className="eyebrow">{source.kind === "manual" ? "The card's numbers" : "Read from the card"}</div>
+              <div className="eyebrow">{source.kind === "image" ? "Read from the card" : "The card's numbers"}</div>
               <p className="mt-0.5 text-[12px] text-muted">
                 {step === "reading" ? "The fields fill in when the card has been read." : "Type them exactly as printed. Every change is checked again."}
               </p>
