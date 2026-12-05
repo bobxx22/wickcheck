@@ -45,6 +45,14 @@ export function fmtAgo(ms: number): string {
   return `${Math.round(ms / DAY)} days`;
 }
 
+/** "+$1,234.56", "−$12.30", "$0.00"; unsigned: "$1,234.56". */
+export function fmtUsd(n: number, signed = true): string {
+  const abs = Math.abs(n);
+  const text = `$${abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (!signed || abs < 0.005) return text;
+  return `${n > 0 ? "+" : "−"}${text}`;
+}
+
 /** A chart price: enough digits to tell neighbouring candles apart. */
 export function fmtPrice(n: number): string {
   if (!Number.isFinite(n)) return "–";

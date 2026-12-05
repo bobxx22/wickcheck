@@ -18,6 +18,7 @@ import { PriceChart } from "./PriceChart";
 import { SampleCard } from "./SampleCard";
 import { ShareBar } from "./ShareBar";
 import { VerdictPanel } from "./VerdictPanel";
+import { WalletMatchPanel } from "./WalletMatchPanel";
 
 type Source = { kind: "image"; url: string } | { kind: "example"; example: Example } | { kind: "manual" } | { kind: "link" };
 type Step = "reading" | "checking" | null;
@@ -28,9 +29,11 @@ interface Asked {
   seenAt: number | null;
   seenFrom: number | null;
   coinId: string | null;
+  /** A Phoenix wallet the trade may be in. */
+  wallet: string | null;
 }
 
-const NOTHING: Asked = { fields: EMPTY_CARD, seenAt: null, seenFrom: null, coinId: null };
+const NOTHING: Asked = { fields: EMPTY_CARD, seenAt: null, seenFrom: null, coinId: null, wallet: null };
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
 const CANNOT_OPEN = "This image could not be opened. Use a PNG, JPEG or WebP screenshot, or enter the numbers by hand.";
 const CHECK_FAILED = "The check could not be finished. Check the connection and try again.";
@@ -48,7 +51,13 @@ function clean(fields: CardFields): CardFields {
 }
 
 function sameAsked(a: Asked, b: Asked): boolean {
-  return a.seenAt === b.seenAt && a.seenFrom === b.seenFrom && a.coinId === b.coinId && JSON.stringify(clean(a.fields)) === JSON.stringify(clean(b.fields));
+  return (
+    a.seenAt === b.seenAt &&
+    a.seenFrom === b.seenFrom &&
+    a.coinId === b.coinId &&
+    a.wallet === b.wallet &&
+    JSON.stringify(clean(a.fields)) === JSON.stringify(clean(b.fields))
+  );
 }
 
 /** The JSON of an answer, or null for anything else (a platform error page, an empty body). */
@@ -83,6 +92,7 @@ export function Checker() {
   const [fields, setFields] = useState<CardFields>(EMPTY_CARD);
   const [coinId, setCoinId] = useState<string | null>(null);
   const [seen, setSeen] = useState<Seen | null>(null);
+  const [wallet, setWallet] = useState<string | null>(null);
   const [answer, setAnswer] = useState<{ data: CheckResponse; asked: Asked } | null>(null);
   const [failed, setFailed] = useState(false);
   const [step, setStep] = useState<Step>(null);
@@ -147,7 +157,7 @@ export function Checker() {
       const res = await fetch("/api/check", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fields: clean(asked.fields), postSeenAt: asked.seenAt, postSeenFrom: asked.seenFrom, coinId: asked.coinId }),
+        body: JSON.stringify({ fields: clean(asked.fields), postSeenAt: asked.seenAt, postSeenFrom: asked.seenFrom, coinId: asked.coinId, wallet: asked.wallet }),
         signal: ctrl.signal,
       });
       const data = await jsonOf<CheckResponse & { error?: string }>(res);
@@ -194,6 +204,7 @@ export function Checker() {
       setFields(EMPTY_CARD);
       setCoinId(null);
       setSeen(null);
+      setWallet(null);
       setAnswer(null);
       setFailed(false);
       setError(null);
@@ -314,7 +325,7 @@ export function Checker() {
     async (example: Example) => {
       const card = begin({ kind: "example", example });
       const seenNow: Seen | null = example.seenToday ? { t: Date.now(), from: null, how: "now" } : null;
-      latest.current = { fields: example.fields, seenAt: seenNow?.t ?? null, seenFrom: null, coinId: null };
+      latest.current = { ...NOTHING, fields: example.fields, seenAt: seenNow?.t ?? null };
       setFields(example.fields);
       setSeen(seenNow);
       const done = await runCheck(latest.current, false);
@@ -327,7 +338,7 @@ export function Checker() {
   const loadShared = useCallback(
     async (shared: Shared) => {
       const card = begin({ kind: "link" });
-      latest.current = { fields: shared.fields, seenAt: shared.seenAt, seenFrom: shared.seenFrom, coinId: shared.coinId };
+      latest.current = { ...NOTHING, fields: shared.fields, seenAt: shared.seenAt, seenFrom: shared.seenFrom, coinId: shared.coinId };
       setFields(shared.fields);
       setCoinId(shared.coinId);
       setSeen(shared.seenAt != null ? { t: shared.seenAt, from: shared.seenFrom, how: "picked" } : null);
@@ -379,6 +390,12 @@ export function Checker() {
   function pickCoin(id: string) {
     latest.current = { ...latest.current, coinId: id };
     setCoinId(id);
+    checkNow();
+  }
+
+  function changeWallet(next: string | null) {
+    latest.current = { ...latest.current, wallet: next };
+    setWallet(next);
     checkNow();
   }
 
@@ -535,7 +552,9 @@ export function Checker() {
   }
 
   const report = answer?.data.report ?? null;
-  const asked: Asked = { fields, seenAt: seen?.t ?? null, seenFrom: seen?.from ?? null, coinId };
+  const asked: Asked = { fields, seenAt: seen?.t ?? null, seenFrom: seen?.from ?? null, coinId, wallet };
+  // Only a Phoenix trade can be in a Phoenix wallet; a card that names no exchange may be one.
+  const maybePhoenix = !fields.platform?.trim() || /phoenix/i.test(fields.platform);
   const outOfDate = answer != null && (failed || pending || rechecking || !sameAsked(answer.asked, asked));
   const stale = outOfDate ? (failed && !pending && !rechecking ? "failed" : "checking") : null;
   return (
@@ -597,6 +616,15 @@ export function Checker() {
               />
               <div className={stale ? "space-y-4 opacity-55" : "space-y-4"}>
                 <LastSeenPanel report={report} seen={seen} reportBeforePost={answer.asked.seenAt != null} onSeen={changeSeen} />
+                {(maybePhoenix || wallet) && (
+                  <WalletMatchPanel
+                    asked={wallet}
+                    found={answer.data.wallet ?? null}
+                    card={answer.asked.fields}
+                    liqPath={report.checks.find((c) => c.id === "liq_path") ?? null}
+                    onWallet={changeWallet}
+                  />
+                )}
                 {report.chart && (
                   <PriceChart
                     chart={report.chart}

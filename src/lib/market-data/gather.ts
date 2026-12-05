@@ -24,6 +24,8 @@ export interface GatherOptions {
   /** A coin the user picked when the ticker is shared. */
   coinId?: string | null;
   postSeenAt?: number | null;
+  /** A trade's known opening and closing times (from a wallet): candles over the whole trade. */
+  known?: { from: number; to: number } | null;
 }
 
 /** How far back a venue's hourly candles are fetched by default (one call on every venue). */
@@ -296,6 +298,19 @@ export async function gatherMarketData(card: CardFields, opts: GatherOptions, de
       if (venue && (venue.id !== "bingx" || span.from > now - 400 * DAY)) {
         tasks.push(venueCandles("1m", span.from, span.to).then(addVenue));
       }
+    }
+  }
+
+  // Round 3d: a trade whose times are known: the path between them, by the minute when it is short
+  // enough for one call, by the hour otherwise.
+  if (opts.known && opts.known.to > opts.known.from) {
+    const span = { from: floorMin(opts.known.from - 10 * MINUTE), to: Math.min(nowMin, floorMin(opts.known.to + 10 * MINUTE) + MINUTE) };
+    if (venue) {
+      const short = span.to - span.from <= 40 * HOUR && (venue.id !== "bingx" || span.from > now - 400 * DAY);
+      tasks.push(venueCandles(short ? "1m" : "1h", short ? span.from : floorHour(span.from), short ? span.to : Math.min(nowMin, floorHour(span.to) + HOUR)).then(addVenue));
+    }
+    if (coin && deps.coingecko && hourly?.coverage && span.from < hourly.coverage.from + HOUR) {
+      tasks.push(safe("CoinGecko", () => deps.coingecko!.hourlyRange(coin.id, span.from - HOUR, span.to + HOUR)).then((s) => s && aggregate.push(s)));
     }
   }
 

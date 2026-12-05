@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { HeaderNav } from "./HeaderNav";
+
 export function Logo() {
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
@@ -19,13 +21,16 @@ export function Header() {
   return (
     <header className="sticky top-0 z-30 h-[60px] border-b border-line bg-canvas/90 backdrop-blur-md">
       <div className="mx-auto flex h-full max-w-[1160px] items-center justify-between gap-3 px-3.5 sm:px-5">
-        <Link href="/" aria-label="Wickcheck home">
-          <Logo />
-        </Link>
+        <div className="flex items-center gap-3 sm:gap-5">
+          <Link href="/" aria-label="Wickcheck home">
+            <Logo />
+          </Link>
+          <HeaderNav />
+        </div>
         <div className="flex items-center gap-2 font-mono text-[11.5px] text-muted">
           <span className="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true" />
-          <span className="sm:hidden">No login</span>
-          <span className="hidden sm:inline">No login. Screenshots are not stored.</span>
+          <span className="hidden sm:inline md:hidden">No login</span>
+          <span className="hidden md:inline">No login. Screenshots are not stored.</span>
         </div>
       </div>
     </header>
