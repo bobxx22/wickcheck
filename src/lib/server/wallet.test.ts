@@ -58,6 +58,25 @@ describe("WalletStore", () => {
     expect(count).toBe(1);
   });
 
+  it("lets the wallet page try after a quick read failed, but stops both after a full read failed", async () => {
+    let count = 0;
+    const store = new WalletStore(async (address, opts) => {
+      count++;
+      if (opts.totals === false) throw new WalletError("unavailable", "Phoenix did not answer. Try again in a minute.");
+      return history(address, true);
+    });
+    await expect(store.get(A, { client: "n", full: false, budgetMs: 4_500 })).rejects.toMatchObject({ kind: "unavailable" });
+    await expect(store.get(A, { client: "n", full: false, budgetMs: 4_500 })).rejects.toMatchObject({ kind: "unavailable" });
+    expect(count).toBe(1);
+    expect((await store.get(A, { client: "n", full: true })).totals).not.toBeNull();
+    expect(count).toBe(2);
+    const down = new WalletStore(async () => {
+      throw new WalletError("unavailable", "Phoenix did not answer. Try again in a minute.");
+    });
+    await expect(down.get(B, { client: "n", full: true })).rejects.toBeInstanceOf(WalletError);
+    await expect(down.get(B, { client: "n", full: false })).rejects.toMatchObject({ kind: "unavailable" });
+  });
+
   it("shares one read among requests for the same wallet, and runs only a few at once", async () => {
     let release: () => void = () => {};
     let count = 0;

@@ -97,24 +97,29 @@ function Position({ m, card }: { m: PositionMatch; card: CardFields }) {
   );
 }
 
-/** What the check did with the times the wallet gave. */
-function timesNote(c: WalletCheck, liq: CheckResult | null): string {
-  const ran = liq != null && liq.status !== "skipped";
-  if (c.cross && !ran) {
-    return "The position is in Phoenix's cross-margin account: its liquidation depends on the whole account, not on the card's leverage, so the liquidation check does not apply.";
+/** Which of the trade's times the check took, and what the liquidation check did with them. */
+function timesNote(c: WalletCheck, m: PositionMatch, liq: CheckResult | null, card: CardFields): string {
+  const p = m.position;
+  const out: string[] = [];
+  if (c.times.exit != null) out.push("The check took the trade's opening and closing times from the wallet.");
+  else if (c.result?.live)
+    out.push(
+      p.status === "closed"
+        ? "The card shows a live position, so only the opening time was taken: the position closed after the screenshot."
+        : "The card shows a live position, still open in the wallet, so only its opening time was taken.",
+    );
+  else if (m.exit === "not_on_card") out.push("The card prints no exit price, so only the opening time was taken.");
+  else if (p.status === "open") out.push("The position is still partly open in the wallet, so only its opening time was taken.");
+  else out.push("The card's exit is not the position's average exit (it may show one fill of several), so only the opening time was taken.");
+  if (c.cross && card.marginMode === "isolated") out.push("The card says isolated margin, but the wallet holds the position in its cross-margin account.");
+  if (liq && liq.status !== "skipped") {
+    out.push(c.times.exit != null ? "The liquidation check above followed the price from the opening to the closing." : "The liquidation check above started from the opening.");
+  } else if (c.cross && liq?.summary.startsWith("Cross margin")) {
+    out.push("The position is in Phoenix's cross-margin account: its liquidation depends on the whole account, not on the card's leverage, so the liquidation check does not apply.");
+  } else if (liq) {
+    out.push(`The liquidation check did not run: ${liq.summary}`);
   }
-  if (c.times.exit != null) {
-    return ran
-      ? "The liquidation check above followed the price from the opening to the closing."
-      : `The trade's opening and closing times are known now, but the liquidation check did not run: ${liq?.summary ?? "it needs the card's leverage or liquidation price."}`;
-  }
-  if (c.times.entry != null) {
-    const why = c.result?.live
-      ? "The card shows a live position, so only the opening time was taken: the position closed after the screenshot."
-      : "The card's exit is not the position's average exit (it may show one fill of several), so only the opening time was taken.";
-    return ran ? `${why} The liquidation check above started from it.` : why;
-  }
-  return "";
+  return out.join(" ");
 }
 
 /**
@@ -211,7 +216,7 @@ export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Prop
           {used && (
             <>
               <Position m={used} card={card} />
-              <p className="text-[12.5px] leading-[1.45] text-ink-2">{timesNote(current, liqPath)}</p>
+              <p className="text-[12.5px] leading-[1.45] text-ink-2">{timesNote(current, used, liqPath, card)}</p>
             </>
           )}
           {!used && result && !result.unusable && result.matches.length > 0 && (

@@ -72,6 +72,8 @@ export function matchCard(card: CardFields, positions: WalletPosition[], now: nu
   for (const pos of inMarket) {
     const side: Agreement = p.side ? (p.side === pos.side ? "agrees" : "differs") : "not_on_card";
     if (side === "differs") continue;
+    // A card with an exit that is not live shows a close: a position never reduced cannot be it.
+    if (!live && p.exit && pos.exitPrice == null) continue;
     const entry: Agreement = p.entry ? (near(p.entry, pos.entryPrice) ? "agrees" : "differs") : "not_on_card";
     // A live card's price is the mark price when the screenshot was taken: no fill and no average
     // exit has to equal it, even after the position closed.
@@ -107,11 +109,12 @@ export function chosenMatch(result: MatchResult): PositionMatch | null {
 
 /**
  * The times a match gives the check. The opening is the position's. The closing only when the card
- * is a closed trade whose exit agrees with the position's average exit (one closing fill): a live
- * card was made before the position closed, and a card showing one fill of several ended earlier.
+ * shows a close and its exit agrees with the closed position's average exit (one closing fill): a
+ * live card was made before the position closed, and a card showing one fill of several ended
+ * earlier.
  */
 export function matchTimes(m: PositionMatch | null, live: boolean): { entry: number | null; exit: number | null } {
   if (!m) return { entry: null, exit: null };
-  const closed = !live && m.strength === "exact" && m.position.status === "closed" ? m.position.closedAt : null;
+  const closed = !live && m.exit === "agrees" && m.position.status === "closed" ? m.position.closedAt : null;
   return { entry: m.position.openedAt, exit: closed };
 }

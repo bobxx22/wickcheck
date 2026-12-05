@@ -45,9 +45,11 @@ export class WalletStore {
       const light = await this.cache.get<WalletHistory>(`light:${address}`);
       if (light) return light;
     }
-    const failure = await this.failed.get<WalletError>(address);
-    if (failure) throw failure;
     const key = `${req.full ? "full" : "light"}:${address}`;
+    // A failed full read stops both kinds for a while; a failed quick read (a short budget) stops
+    // only quick reads, so the wallet page still tries with its longer one.
+    const failure = (await this.failed.get<WalletError>(`full:${address}`)) ?? (req.full ? undefined : await this.failed.get<WalletError>(key));
+    if (failure) throw failure;
     const pending = this.inflight.get(key) ?? (req.full ? undefined : this.inflight.get(`full:${address}`));
     if (pending) return pending;
     if (this.inflight.size >= this.maxReading) throw new WalletError("unavailable", "Many wallets are being read right now. Try again in a minute.");
@@ -59,7 +61,7 @@ export class WalletStore {
           return history;
         },
         async (err: unknown) => {
-          if (err instanceof WalletError && err.kind === "unavailable") await this.failed.set(address, err, FAILURE_TTL_MS);
+          if (err instanceof WalletError && err.kind === "unavailable") await this.failed.set(key, err, FAILURE_TTL_MS);
           throw err;
         },
       )

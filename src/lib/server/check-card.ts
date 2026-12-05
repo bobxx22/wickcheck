@@ -154,8 +154,9 @@ export async function checkCard(req: CheckRequest, now: number, deps: CheckDeps 
       )) ?? walletFailed(address, "Phoenix did not answer in time. The card was checked without the wallet."))
     : null;
   // Phoenix's cross-margin account (subaccount 0): a position there is liquidated by the whole
-  // account's margin, so the card's leverage cannot place its liquidation price.
-  const fields: CardFields = wallet?.cross && req.fields.marginMode == null ? { ...req.fields, marginMode: "cross" } : req.fields;
+  // account's margin, so the card's leverage cannot place its liquidation price. The wallet's
+  // record wins over a card that says otherwise (Phoenix's own cards print no margin mode).
+  const fields: CardFields = wallet?.cross ? { ...req.fields, marginMode: "cross" } : req.fields;
   // Times given with the request win; otherwise those of the one position the wallet holds.
   const entryTime = req.entryTime ?? wallet?.times.entry ?? null;
   const exitTime = req.exitTime ?? wallet?.times.exit ?? null;

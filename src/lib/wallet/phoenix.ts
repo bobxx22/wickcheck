@@ -195,9 +195,22 @@ export async function readPhoenixWallet(address: string, opts: ReadOptions = {})
   const deadline = performance.now() + (opts.budgetMs ?? BUDGET_MS);
   const left = () => deadline - performance.now();
   const base = `${PHOENIX_API}/v1/users/${address}`;
-  // Every call ends by the deadline, and is tried again only when there is time for it.
-  // (Whole milliseconds: AbortSignal.timeout refuses fractions.)
-  const get = <T>(url: string) => getJson<T>(fetchFn, url, { timeoutMs: Math.floor(Math.max(500, Math.min(6_000, left()))), retries: left() > 7_000 ? 1 : 0 });
+  // Every call ends by the deadline. The first try gets half the time left when that is enough for
+  // a second; the second (after anything but a refused address) gets the rest. Whole milliseconds:
+  // AbortSignal.timeout refuses fractions.
+  const get = async <T>(url: string): Promise<T> => {
+    for (let attempt = 0; ; attempt++) {
+      const time = left();
+      const timeoutMs = Math.floor(Math.max(300, Math.min(6_000, attempt === 0 && time > 2_000 ? time / 2 : time)));
+      try {
+        return await getJson<T>(fetchFn, url, { timeoutMs, retries: 0 });
+      } catch (err) {
+        if (attempt > 0 || (err instanceof HttpError && err.status === 400) || left() < 800) throw err;
+        // After a refusal Phoenix asks to wait about 2 s: wait what the time allows.
+        if (err instanceof HttpError && err.status === 429) await new Promise((resolve) => setTimeout(resolve, Math.floor(Math.min(1_500, left() - 800))));
+      }
+    }
+  };
 
   const yearAgo = now - 365 * DAY;
   const totals =

@@ -147,6 +147,21 @@ describe("readPhoenixWallet", () => {
     expect(performance.now() - t0).toBeLessThan(1_500);
   });
 
+  it("keeps a second try within the budget after a refused first one", async () => {
+    let calls = 0;
+    const flaky = (url: string, init?: RequestInit) => {
+      if (url.includes("/pnl?")) return Promise.resolve(Response.json([]));
+      calls++;
+      // First a server error, then a Phoenix that hangs until the request is given up.
+      if (calls === 1) return Promise.resolve(new Response("busy", { status: 503 }));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError"))));
+    };
+    const t0 = performance.now();
+    await expect(readPhoenixWallet(WALLET, { fetchFn: flaky, now: NOW, budgetMs: 1_500 })).rejects.toMatchObject({ kind: "unavailable" });
+    expect(calls).toBe(2);
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+
   it("asks for no totals when they are not wanted", async () => {
     const { urls, fetchFn } = phoenix({ "": { data: [raw()], hasMore: false } });
     await readPhoenixWallet(WALLET, { fetchFn, now: NOW, totals: false });
@@ -222,9 +237,20 @@ describe("matchCard", () => {
     expect(chosenMatch(r)).toBeNull();
   });
 
-  it("matches a card with no entry (Phoenix's trade-history card) on its exit", () => {
+  it("matches a card with no entry (Phoenix's trade-history card) on its exit, and takes both times", () => {
     const r = matchCard(card({ exitPrice: "51,277.00", datetimeText: "2026-12-04" }), [pos()], NOW);
     expect(r.matches[0]).toMatchObject({ strength: "exit", entry: "not_on_card", date: "agrees" });
+    expect(matchTimes(chosenMatch(r), r.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: Date.UTC(2026, 11, 4, 16, 11, 58) });
+  });
+
+  it("does not take a position that was never reduced for a card that shows a close", () => {
+    const open = pos({ status: "open", closedAt: null, exitPrice: null });
+    expect(matchCard(card({ entryPrice: "51150.05", exitPrice: "50000.00", positionStatus: "closed" }), [open], NOW).fits).toBe(0);
+    // A partly reduced one can be: the card may show that reduction. Only its opening is taken.
+    const partly = pos({ status: "open", closedAt: null, exitPrice: 50000 });
+    const r = matchCard(card({ entryPrice: "51150.05", exitPrice: "50000.00", positionStatus: "closed" }), [partly], NOW);
+    expect(r.matches[0]).toMatchObject({ strength: "exact" });
+    expect(matchTimes(chosenMatch(r), r.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: null });
   });
 
   it("does not take times from a match whose date disagrees, or from several exact matches", () => {

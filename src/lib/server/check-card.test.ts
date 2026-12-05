@@ -78,6 +78,13 @@ describe("checkCard", () => {
     expect(res.report.checks.find((c) => c.id === "liq_path")!.summary).toMatch(/^Cross margin/);
   });
 
+  it("takes the wallet's cross margin over a card that says isolated", async () => {
+    const offline = new VenueClient({ fetch: async () => new Response("offline", { status: 503 }), clock: () => NOW });
+    const read = async (address: string): Promise<WalletHistory> => ({ address, positions: [{ ...position, subaccount: 0 }], truncated: false, totals: null, readAt: NOW });
+    const res = await checkCard({ fields: { ...card, marginMode: "isolated" }, wallet: WALLET }, NOW, { cache: new MemoryCache(), coingecko: null, venues: offline, wallet: read });
+    expect(res.report.checks.find((c) => c.id === "liq_path")!.summary).toMatch(/^Cross margin/);
+  });
+
   it("checks the card without the wallet when the wallet takes too long", async () => {
     const offline = new VenueClient({ fetch: async () => new Response("offline", { status: 503 }), clock: () => NOW });
     const never = () => new Promise<WalletHistory>(() => {});
