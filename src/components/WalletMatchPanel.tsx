@@ -97,13 +97,34 @@ function Position({ m, card }: { m: PositionMatch; card: CardFields }) {
   );
 }
 
+/** What the check did with the times the wallet gave. */
+function timesNote(c: WalletCheck, liq: CheckResult | null): string {
+  const ran = liq != null && liq.status !== "skipped";
+  if (c.cross && !ran) {
+    return "The position is in Phoenix's cross-margin account: its liquidation depends on the whole account, not on the card's leverage, so the liquidation check does not apply.";
+  }
+  if (c.times.exit != null) {
+    return ran
+      ? "The liquidation check above followed the price from the opening to the closing."
+      : `The trade's opening and closing times are known now, but the liquidation check did not run: ${liq?.summary ?? "it needs the card's leverage or liquidation price."}`;
+  }
+  if (c.times.entry != null) {
+    const why = c.result?.live
+      ? "The card shows a live position, so only the opening time was taken: the position closed after the screenshot."
+      : "The card's exit is not the position's average exit (it may show one fill of several), so only the opening time was taken.";
+    return ran ? `${why} The liquidation check above started from it.` : why;
+  }
+  return "";
+}
+
 /**
- * Looks for the card's trade in a Phoenix wallet. A match gives the trade's real opening and closing
- * times, which the checks above then use. It never changes the verdict, and it does not show who
- * owns the wallet.
+ * Looks for the card's trade in a Phoenix wallet. A match gives the trade's real opening time, and
+ * its closing for a closed trade, which the checks above then use. It never changes the verdict,
+ * and it does not show who owns the wallet.
  */
 export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Props) {
   const inputId = useId();
+  const problemId = useId();
   const [text, setText] = useState(asked ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const current = found && found.address === asked ? found : null;
@@ -151,6 +172,8 @@ export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Prop
           placeholder="Solana wallet address"
           autoComplete="off"
           spellCheck={false}
+          aria-invalid={problem != null}
+          aria-describedby={problem ? problemId : undefined}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -171,28 +194,32 @@ export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Prop
           </button>
         )}
       </form>
-      {problem && <p className="mt-2 text-[12.5px] text-bad">{problem}</p>}
+      {problem && (
+        <p id={problemId} role="alert" className="mt-2 text-[12.5px] text-bad">
+          {problem}
+        </p>
+      )}
 
       {current && (
         <div className="mt-3 space-y-2.5">
-          {current.error && <p className="text-[13px] text-bad">{current.error}</p>}
+          {current.error && (
+            <p role="alert" className="text-[13px] text-bad">
+              {current.error}
+            </p>
+          )}
           {result?.unusable && <p className="text-[13px] text-ink-2">{result.unusable}</p>}
           {used && (
             <>
               <Position m={used} card={card} />
-              <p className="text-[12.5px] leading-[1.45] text-ink-2">
-                {liqPath && liqPath.status !== "skipped"
-                  ? "The liquidation check above followed the price between these two times."
-                  : `With these times known, the liquidation check still did not run: ${liqPath?.summary ?? "it needs the card's leverage or liquidation price."}`}
-              </p>
+              <p className="text-[12.5px] leading-[1.45] text-ink-2">{timesNote(current, liqPath)}</p>
             </>
           )}
           {!used && result && !result.unusable && result.matches.length > 0 && (
             <>
               <p className="text-[13px] leading-[1.5] text-ink-2">
-                {result.matches.length === 1
-                  ? "One position comes close, but not close enough to take its times:"
-                  : `${result.matches.length} positions fit the card, so the check did not take times from any of them:`}
+                {result.fits === 1
+                  ? "One position fits the card's prices but not its date, so the check did not take its times:"
+                  : `${result.fits} positions fit the card, so the check did not take times from any of them${result.fits > result.matches.length ? `. The ${result.matches.length} closest:` : ":"}`}
               </p>
               {result.matches.map((m) => (
                 <Position key={m.position.id} m={m} card={card} />
@@ -202,8 +229,11 @@ export function WalletMatchPanel({ asked, found, card, liqPath, onWallet }: Prop
           {result && !result.unusable && result.matches.length === 0 && !current.error && (
             <p className="text-[13px] leading-[1.5] text-ink-2">
               Not among the {current.read} latest positions of {shortAddress(current.address)}
-              {current.truncated ? " (older ones were not read)" : ""}: {result.inMarket} in {result.market}, none with this side and price. On its own that says
-              nothing about the card: the trade can be in another wallet, older, or on another exchange.
+              {current.truncated ? " (older ones were not read)" : ""}: {result.inMarket} in {result.market}, none with this side and price.
+              {result.noEntry
+                ? " The card prints no entry, so its exit was compared with each position's average exit; a position closed in several fills has an average that no single fill shows."
+                : ""}{" "}
+              On its own that says nothing about the card: the trade can be in another wallet, older, or on another exchange.
             </p>
           )}
           {!current.error && (

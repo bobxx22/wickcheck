@@ -41,7 +41,7 @@ describe("checkCard", () => {
     market: "SOL",
     side: "short",
     status: "closed",
-    subaccount: 0,
+    subaccount: 1,
     openedAt: NOW - 5 * 3_600_000,
     closedAt: NOW - 3_600_000,
     entryPrice: 71.80321,
@@ -57,12 +57,35 @@ describe("checkCard", () => {
 
   it("takes the trade's real times from the one position in the wallet that matches", async () => {
     const offline = new VenueClient({ fetch: async () => new Response("offline", { status: 503 }), clock: () => NOW });
-    const read = async (address: string): Promise<WalletHistory> => ({ address, positions: [position], truncated: false, totals: null, readAt: NOW });
-    const res = await checkCard({ fields: card, wallet: WALLET }, NOW, { cache: new MemoryCache(), coingecko: null, venues: offline, wallet: read });
-    expect(res.wallet).toMatchObject({ address: WALLET, error: null, read: 1, used: "1-100-1-1" });
+    const clients: string[] = [];
+    const read = async (address: string, client: string): Promise<WalletHistory> => {
+      clients.push(client);
+      return { address, positions: [position], truncated: false, totals: null, readAt: NOW };
+    };
+    const res = await checkCard({ fields: card, wallet: WALLET }, NOW, { cache: new MemoryCache(), coingecko: null, venues: offline, wallet: read }, "net-1");
+    expect(clients).toEqual(["net-1"]);
+    expect(res.wallet).toMatchObject({ address: WALLET, error: null, read: 1, used: "1-100-1-1", cross: false, times: { entry: position.openedAt, exit: position.closedAt } });
     expect(res.wallet?.result?.matches[0]).toMatchObject({ strength: "exact", entry: "agrees", exit: "agrees", side: "agrees" });
     // With the times known, the path check no longer asks for them (here it lacks candles instead).
     expect(res.report.checks.find((c) => c.id === "liq_path")!.summary).toBe("No candles between entry and exit.");
+  });
+
+  it("does not place a liquidation from the card's leverage for a position in the cross-margin account", async () => {
+    const offline = new VenueClient({ fetch: async () => new Response("offline", { status: 503 }), clock: () => NOW });
+    const read = async (address: string): Promise<WalletHistory> => ({ address, positions: [{ ...position, subaccount: 0 }], truncated: false, totals: null, readAt: NOW });
+    const res = await checkCard({ fields: card, wallet: WALLET }, NOW, { cache: new MemoryCache(), coingecko: null, venues: offline, wallet: read });
+    expect(res.wallet?.cross).toBe(true);
+    expect(res.report.checks.find((c) => c.id === "liq_path")!.summary).toMatch(/^Cross margin/);
+  });
+
+  it("checks the card without the wallet when the wallet takes too long", async () => {
+    const offline = new VenueClient({ fetch: async () => new Response("offline", { status: 503 }), clock: () => NOW });
+    const never = () => new Promise<WalletHistory>(() => {});
+    const started = performance.now();
+    const res = await checkCard({ fields: card, wallet: WALLET }, NOW, { cache: new MemoryCache(), coingecko: null, venues: offline, wallet: never, walletStepMs: 100 });
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(res.wallet).toMatchObject({ error: "Phoenix did not answer in time. The card was checked without the wallet.", used: null });
+    expect(res.report.verdict).toBe("not_enough_data");
   });
 
   it("reports a wallet that cannot be read and still checks the card", async () => {

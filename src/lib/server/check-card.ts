@@ -10,9 +10,16 @@ import { CoinGeckoClient } from "../market-data/coingecko";
 import { gatherMarketData } from "../market-data/gather";
 import { MemoryCache, type Cache } from "../market-data/http";
 import { VenueClient } from "../market-data/venues";
-import { chosenMatch, matchCard, type MatchResult } from "../wallet/match";
-import { SOLANA_ADDRESS, WalletError } from "../wallet/phoenix";
-import { walletHistory, type ReadWallet } from "./wallet";
+import { chosenMatch, matchCard, matchTimes, type MatchResult } from "../wallet/match";
+import { SOLANA_ADDRESS, WalletError, within, type WalletHistory } from "../wallet/phoenix";
+import { walletHistory } from "./wallet";
+
+/**
+ * The wallet is read before the market data, whose loads it can steer to the trade's times. Both
+ * fit in the route's 20 s: the wallet gets a few seconds, the market data what is left of 13 s.
+ */
+const WALLET_STEP_MS = 5_000;
+const WITH_WALLET_MS = 13_000;
 
 const text = z.string().trim().max(64).nullable();
 
@@ -62,9 +69,16 @@ export interface WalletCheck {
   read: number;
   truncated: boolean;
   result: MatchResult | null;
-  /** The position whose opening and closing times the check used. */
+  /** The position the check took times from. */
   used: string | null;
+  /** The times taken: the opening, and the closing for a closed trade whose exit agrees. */
+  times: { entry: number | null; exit: number | null };
+  /** The position is in Phoenix's cross-margin account, so its liquidation depends on the whole account. */
+  cross: boolean;
 }
+
+/** Reads a wallet's positions for a client network (clientKey). */
+export type WalletReader = (address: string, client: string) => Promise<WalletHistory>;
 
 export interface CheckResponse {
   report: CheckReport;
@@ -74,41 +88,80 @@ export interface CheckResponse {
   wallet: WalletCheck | null;
 }
 
-let shared: { cache: Cache; coingecko: CoinGeckoClient | null; venues: VenueClient; wallet: ReadWallet } | null = null;
+export interface CheckDeps {
+  cache: Cache;
+  coingecko: CoinGeckoClient | null;
+  venues: VenueClient;
+  wallet: WalletReader;
+  /** How long the wallet may take (tests shorten it). */
+  walletStepMs?: number;
+}
 
-function clients() {
+let shared: CheckDeps | null = null;
+
+function clients(): CheckDeps {
   if (!shared) {
     const cache = new MemoryCache();
     const key = process.env.COINGECKO_API_KEY;
-    shared = { cache, coingecko: key ? new CoinGeckoClient({ apiKey: key, cache }) : null, venues: new VenueClient({ cache }), wallet: (a) => walletHistory(a) };
+    shared = {
+      cache,
+      coingecko: key ? new CoinGeckoClient({ apiKey: key, cache }) : null,
+      venues: new VenueClient({ cache }),
+      wallet: (address, client) => walletHistory(address, { client, full: false, budgetMs: WALLET_STEP_MS - 500 }),
+    };
   }
   return shared;
 }
 
+const NO_TIMES = { entry: null, exit: null };
+
+function walletFailed(address: string, error: string): WalletCheck {
+  return { address, error, read: 0, truncated: false, result: null, used: null, times: NO_TIMES, cross: false };
+}
+
 /** Looks for the card's trade in the wallet. A wallet that cannot be read is reported, not thrown. */
-async function checkWallet(fields: CardFields, address: string, now: number, read: ReadWallet): Promise<WalletCheck> {
+async function checkWallet(fields: CardFields, address: string, now: number, read: () => Promise<WalletHistory>): Promise<WalletCheck> {
   try {
-    const history = await read(address);
+    const history = await read();
     const result = matchCard(fields, history.positions, now);
-    return { address, error: null, read: history.positions.length, truncated: history.truncated, result, used: chosenMatch(result)?.position.id ?? null };
+    const chosen = chosenMatch(result);
+    return {
+      address,
+      error: null,
+      read: history.positions.length,
+      truncated: history.truncated,
+      result,
+      used: chosen?.position.id ?? null,
+      times: matchTimes(chosen, result.live),
+      cross: chosen?.position.subaccount === 0,
+    };
   } catch (err) {
-    const error = err instanceof WalletError ? err.message : "The wallet could not be read. Try again in a minute.";
-    return { address, error, read: 0, truncated: false, result: null, used: null };
+    return walletFailed(address, err instanceof WalletError ? err.message : "The wallet could not be read. Try again in a minute.");
   }
 }
 
-export async function checkCard(req: CheckRequest, now: number, deps = clients()): Promise<CheckResponse> {
-  const fields: CardFields = req.fields;
+/** client: the caller's network (clientKey), which wallet reads are limited by. */
+export async function checkCard(req: CheckRequest, now: number, deps: CheckDeps = clients(), client = "anonymous"): Promise<CheckResponse> {
+  const started = performance.now();
   // A post cannot be seen in the future: such a time is ignored rather than trusted.
   const postSeenAt = req.postSeenAt != null && req.postSeenAt <= now + 86_400_000 ? req.postSeenAt : null;
   const postSeenFrom = postSeenAt != null && req.postSeenFrom != null && req.postSeenFrom <= postSeenAt ? req.postSeenFrom : null;
-  const wallet = req.wallet ? await checkWallet(fields, req.wallet, now, deps.wallet) : null;
-  const used = wallet?.used ? wallet.result?.matches.find((m) => m.position.id === wallet.used)?.position : undefined;
-  // Times given with the request win; otherwise the times of the one position the wallet holds.
-  const entryTime = req.entryTime ?? used?.openedAt ?? null;
-  const exitTime = req.exitTime ?? used?.closedAt ?? null;
+  const address = req.wallet ?? null;
+  const wallet = address
+    ? ((await within(
+        checkWallet(req.fields, address, now, () => deps.wallet(address, client)),
+        deps.walletStepMs ?? WALLET_STEP_MS,
+      )) ?? walletFailed(address, "Phoenix did not answer in time. The card was checked without the wallet."))
+    : null;
+  // Phoenix's cross-margin account (subaccount 0): a position there is liquidated by the whole
+  // account's margin, so the card's leverage cannot place its liquidation price.
+  const fields: CardFields = wallet?.cross && req.fields.marginMode == null ? { ...req.fields, marginMode: "cross" } : req.fields;
+  // Times given with the request win; otherwise those of the one position the wallet holds.
+  const entryTime = req.entryTime ?? wallet?.times.entry ?? null;
+  const exitTime = req.exitTime ?? wallet?.times.exit ?? null;
   const known = entryTime != null && exitTime != null && exitTime > entryTime ? { from: entryTime, to: exitTime } : null;
-  const data = await gatherMarketData(fields, { coinId: req.coinId ?? null, postSeenAt, known }, { coingecko: deps.coingecko, venues: deps.venues, now });
+  const budgetMs = address ? Math.max(7_000, WITH_WALLET_MS - (performance.now() - started)) : undefined;
+  const data = await gatherMarketData(fields, { coinId: req.coinId ?? null, postSeenAt, known }, { coingecko: deps.coingecko, venues: deps.venues, now, budgetMs });
   const report = runChecks(fields, data, { now, postSeenAt, postSeenFrom, entryTime, exitTime });
   return { report, coin: data.coin, notes: data.notes, checkedAt: now, wallet };
 }

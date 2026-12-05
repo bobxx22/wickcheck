@@ -8,8 +8,8 @@ import { summarize } from "@/lib/wallet/summary";
 export const runtime = "nodejs";
 export const maxDuration = 20;
 
-/** Each read is several calls to Phoenix, which limits this server as a whole. */
-const perClient = new RateLimiter(60, 3_600_000);
+/** Only stops a flood: reads that reach Phoenix have their own, stricter limit (lib/server/wallet). */
+const perClient = new RateLimiter(240, 3_600_000);
 
 /** A wallet's Phoenix perpetuals history and what it adds up to. Read only: nothing is signed. */
 export async function GET(request: Request) {
@@ -20,15 +20,16 @@ export async function GET(request: Request) {
   if (!SOLANA_ADDRESS.test(address)) {
     return NextResponse.json({ error: "That is not a Solana wallet address." }, { status: 400 });
   }
-  if (!perClient.take(clientKey(request), Date.now())) {
+  const client = clientKey(request);
+  if (!perClient.take(client, Date.now())) {
     return NextResponse.json({ error: "Too many wallet lookups from your network in the last hour. Try again later." }, { status: 429 });
   }
   try {
-    const history = await walletHistory(address);
+    const history = await walletHistory(address, { client, full: true });
     return NextResponse.json({ history, summary: summarize(history.positions) }, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     if (err instanceof WalletError) {
-      return NextResponse.json({ error: err.message }, { status: err.kind === "invalid" ? 400 : 503 });
+      return NextResponse.json({ error: err.message }, { status: err.kind === "invalid" ? 400 : err.kind === "limited" ? 429 : 503 });
     }
     return NextResponse.json({ error: "The wallet could not be read. Try again in a minute." }, { status: 503 });
   }

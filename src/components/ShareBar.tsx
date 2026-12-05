@@ -31,9 +31,15 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
   /** Shown to copy by hand when the browser does not allow writing to the clipboard. */
   const [manualLink, setManualLink] = useState<string | null>(null);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The image is drawn after an await: once the bar is gone, nothing is made for it. */
+  const mounted = useRef(true);
 
-  useEffect(() => () => {
-    if (doneTimer.current) clearTimeout(doneTimer.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (doneTimer.current) clearTimeout(doneTimer.current);
+    };
   }, []);
   // The preview lives in the browser only; free it when it goes.
   useEffect(() => {
@@ -57,6 +63,7 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
     setProblem(null);
     try {
       const blob = await renderShareCard(shareContent(report, asked, checkedAt, window.location.host));
+      if (!mounted.current) return;
       const file = new File([blob], name, { type: "image/png" });
       setCanShareFiles(typeof navigator.canShare === "function" && navigator.canShare({ files: [file] }));
       setCanCopyImage(typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function");

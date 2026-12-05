@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EMPTY_CARD, type CardFields } from "../check/types";
-import { chosenMatch, matchCard } from "./match";
+import { chosenMatch, matchCard, matchTimes } from "./match";
 import { readPhoenixWallet, toPosition, toTotals, WalletError, type WalletPosition } from "./phoenix";
 import { summarize } from "./summary";
 
@@ -130,6 +130,29 @@ describe("readPhoenixWallet", () => {
     expect(urls).toHaveLength(0);
   });
 
+  it("ends within its budget when Phoenix does not answer, without waiting for the totals", async () => {
+    // Never answers, but gives up when the request is aborted.
+    const hang = (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError"))));
+    const started = performance.now();
+    await expect(readPhoenixWallet(WALLET, { fetchFn: hang, now: NOW, budgetMs: 800 })).rejects.toMatchObject({ kind: "unavailable" });
+    expect(performance.now() - started).toBeLessThan(1_500);
+    // Positions answer at once; the totals never do.
+    const slowTotals = (url: string, init?: RequestInit) =>
+      url.includes("/pnl?") ? hang(url, init) : Promise.resolve(Response.json({ data: [raw()], hasMore: false }));
+    const t0 = performance.now();
+    const h = await readPhoenixWallet(WALLET, { fetchFn: slowTotals, now: NOW, budgetMs: 800 });
+    expect(h.positions).toHaveLength(1);
+    expect(h.totals).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(1_500);
+  });
+
+  it("asks for no totals when they are not wanted", async () => {
+    const { urls, fetchFn } = phoenix({ "": { data: [raw()], hasMore: false } });
+    await readPhoenixWallet(WALLET, { fetchFn, now: NOW, totals: false });
+    expect(urls.some((u) => u.includes("/pnl?"))).toBe(false);
+  });
+
   it("tells an address Phoenix rejects from Phoenix not answering", async () => {
     await expect(readPhoenixWallet(WALLET, { fetchFn: phoenix({}, 400).fetchFn, now: NOW })).rejects.toMatchObject({ kind: "invalid" });
     const down = phoenix({}, 503);
@@ -170,13 +193,33 @@ describe("matchCard", () => {
     expect(r.inMarket).toBe(2);
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0]).toMatchObject({ strength: "exact", side: "agrees", entry: "agrees", exit: "agrees", date: "not_on_card" });
-    expect(chosenMatch(r)?.position.id).toBe("2-477434918-18-3");
+    const chosen = chosenMatch(r);
+    expect(chosen?.position.id).toBe("2-477434918-18-3");
+    expect(matchTimes(chosen, r.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: Date.UTC(2026, 11, 4, 16, 11, 58) });
   });
 
-  it("keeps an entry match whose exit is not the average (one of several closing fills)", () => {
+  it("keeps an entry match whose exit is not the average (one of several closing fills), but takes only its opening", () => {
     const r = matchCard(card({ entryPrice: "51150.05", exitPrice: "51300.00" }), [pos()], NOW);
     expect(r.matches[0]).toMatchObject({ strength: "entry", exit: "differs" });
-    expect(chosenMatch(r)?.position.id).toBe("2-477434918-18-3");
+    const chosen = chosenMatch(r);
+    expect(chosen?.position.id).toBe("2-477434918-18-3");
+    expect(matchTimes(chosen, r.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: null });
+  });
+
+  it("never takes a closing time for a live card, even when the position has closed since", () => {
+    // The card's mark price happens to equal the average exit: still not an exit.
+    const r = matchCard(card({ entryPrice: "51150.05", exitPrice: "51277.00", exitPriceLabel: "mark", positionStatus: "open" }), [pos()], NOW);
+    expect(r.live).toBe(true);
+    expect(r.matches[0]).toMatchObject({ strength: "entry", exit: "open" });
+    expect(matchTimes(chosenMatch(r), r.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: null });
+  });
+
+  it("counts every position that fits, not only those listed", () => {
+    const many = Array.from({ length: 7 }, (_, i) => pos({ id: `p${i}`, openedAt: NOW - i * HOUR }));
+    const r = matchCard(card({ entryPrice: "51150.05", exitPrice: "51277.00" }), many, NOW);
+    expect(r.fits).toBe(7);
+    expect(r.matches).toHaveLength(5);
+    expect(chosenMatch(r)).toBeNull();
   });
 
   it("matches a card with no entry (Phoenix's trade-history card) on its exit", () => {
@@ -197,8 +240,8 @@ describe("matchCard", () => {
     expect(matchCard(card({ side: "long", entryPrice: "51150.05" }), [pos()], NOW).matches).toHaveLength(0);
     const live = matchCard(card({ entryPrice: "51150.05", exitPrice: "52000", exitPriceLabel: "mark", positionStatus: "open" }), [pos({ status: "open", closedAt: null, exitPrice: null })], NOW);
     expect(live.matches[0]).toMatchObject({ strength: "entry", exit: "open" });
-    // An open position has no closing time to give.
-    expect(chosenMatch(live)).toBeNull();
+    // An open position gives its opening time only.
+    expect(matchTimes(chosenMatch(live), live.live)).toEqual({ entry: Date.UTC(2026, 11, 4, 16, 6, 38), exit: null });
   });
 
   it("says why a card cannot be looked for", () => {

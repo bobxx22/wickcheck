@@ -16,6 +16,7 @@ interface Answer {
 
 const SHOWN = 20;
 const NOT_ADDRESS = "That is not a Solana wallet address (32 to 44 letters and digits).";
+const READ_FAILED = "The wallet could not be read. Check the connection and try again.";
 
 function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "good" | "bad" }) {
   return (
@@ -55,16 +56,31 @@ export function WalletView() {
     setLoading(true);
     setError(null);
     setAll(false);
+    // One controller for both a newer request and the time limit (AbortSignal.any is too new for
+    // some of the browsers this site supports).
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, 25_000);
     try {
-      const res = await fetch(`/api/wallet?address=${encodeURIComponent(address)}`, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(25_000)]) });
+      const res = await fetch(`/api/wallet?address=${encodeURIComponent(address)}`, { signal: ctrl.signal });
       const body = (await res.json().catch(() => null)) as (Answer & { error?: string }) | null;
-      if (!res.ok || !body?.history) throw new Error(body?.error ?? "The wallet could not be read. Try again in a minute.");
-      setAnswer(body);
-    } catch (err) {
-      if (ctrl.signal.aborted) return;
+      // Stopped while the body was read: a newer request, or the time limit.
+      if (ctrl.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (res.ok && body?.history) {
+        setAnswer(body);
+      } else {
+        setAnswer(null);
+        // Only the server's own words are shown; anything else gets the plain message.
+        setError(typeof body?.error === "string" ? body.error : READ_FAILED);
+      }
+    } catch {
+      if (ctrl.signal.aborted && !timedOut) return;
       setAnswer(null);
-      setError(err instanceof Error && err.name !== "TimeoutError" ? err.message : "Reading the wallet took too long. Try again.");
+      setError(timedOut ? "Reading the wallet took too long. Try again." : READ_FAILED);
     } finally {
+      clearTimeout(timer);
       if (inflight.current === ctrl) {
         inflight.current = null;
         setLoading(false);

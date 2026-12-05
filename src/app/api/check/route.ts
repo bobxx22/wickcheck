@@ -14,7 +14,8 @@ export async function POST(request: Request) {
   if (fromAnotherSite(request)) {
     return NextResponse.json({ error: "Checks are run only for this site's own page." }, { status: 403 });
   }
-  if (!perClient.take(clientKey(request), Date.now())) {
+  const client = clientKey(request);
+  if (!perClient.take(client, Date.now())) {
     return NextResponse.json({ error: "Too many checks from your network in the last hour. Try again later." }, { status: 429 });
   }
   let body: unknown;
@@ -27,6 +28,6 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Some fields are not valid.", issues: parsed.error.issues.map((i) => i.path.join(".")) }, { status: 400 });
   }
-  const result = await checkCard(parsed.data, Date.now());
+  const result = await checkCard(parsed.data, Date.now(), undefined, client);
   return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
 }

@@ -60,7 +60,7 @@ export async function getJson<T>(
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await fetchFn(url, { headers: { accept: "application/json", ...opts.headers }, signal: AbortSignal.timeout(opts.timeoutMs ?? 8000) });
+      res = await fetchFn(url, { headers: { accept: "application/json", ...opts.headers }, signal: AbortSignal.timeout(Math.max(1, Math.floor(opts.timeoutMs ?? 8000))) });
     } catch (err) {
       if (attempt < retries) {
         await sleep(300 * (attempt + 1));

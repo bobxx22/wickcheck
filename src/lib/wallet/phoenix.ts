@@ -68,7 +68,8 @@ export interface WalletHistory {
 
 export class WalletError extends Error {
   constructor(
-    readonly kind: "invalid" | "unavailable",
+    /** invalid: not a wallet. unavailable: Phoenix did not answer in time. limited: too many lookups. */
+    readonly kind: "invalid" | "unavailable" | "limited",
     message: string,
   ) {
     super(message);
@@ -170,7 +171,19 @@ export interface ReadOptions {
   fetchFn?: FetchLike;
   now?: number;
   maxPages?: number;
+  /** The whole read ends within this, whatever Phoenix does. */
   budgetMs?: number;
+  /** The account's running totals too (one more call); a card match does not need them. */
+  totals?: boolean;
+}
+
+/** The promise's value, or null once ms have passed. */
+export function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 /** Reads the wallet's positions (newest first, up to maxPages pages) and its totals. */
@@ -180,14 +193,20 @@ export async function readPhoenixWallet(address: string, opts: ReadOptions = {})
   const now = opts.now ?? Date.now();
   const maxPages = opts.maxPages ?? MAX_PAGES;
   const deadline = performance.now() + (opts.budgetMs ?? BUDGET_MS);
+  const left = () => deadline - performance.now();
   const base = `${PHOENIX_API}/v1/users/${address}`;
-  const get = <T>(url: string) => getJson<T>(fetchFn, url, { timeoutMs: 6_000, retries: 1 });
+  // Every call ends by the deadline, and is tried again only when there is time for it.
+  // (Whole milliseconds: AbortSignal.timeout refuses fractions.)
+  const get = <T>(url: string) => getJson<T>(fetchFn, url, { timeoutMs: Math.floor(Math.max(500, Math.min(6_000, left()))), retries: left() > 7_000 ? 1 : 0 });
 
   const yearAgo = now - 365 * DAY;
-  const totals = get<unknown>(`${base}/pnl?${new URLSearchParams({ resolution: "1d", startTime: String(yearAgo), endTime: String(now), limit: "400" })}`).then(
-    (points) => toTotals(points, yearAgo),
-    () => null,
-  );
+  const totals =
+    opts.totals === false
+      ? Promise.resolve(null)
+      : get<unknown>(`${base}/pnl?${new URLSearchParams({ resolution: "1d", startTime: String(yearAgo), endTime: String(now), limit: "400" })}`).then(
+          (points) => toTotals(points, yearAgo),
+          () => null,
+        );
   const positions: WalletPosition[] = [];
   let truncated = false;
   let cursor: string | null = null;
@@ -209,11 +228,13 @@ export async function readPhoenixWallet(address: string, opts: ReadOptions = {})
       if (p) positions.push(p);
     }
     if (!body.hasMore || !body.nextCursor) break;
-    if (page + 1 >= maxPages || performance.now() > deadline) {
+    // A page takes up to a second: none is started without time for it.
+    if (page + 1 >= maxPages || left() < 1_500) {
       truncated = true;
       break;
     }
     cursor = body.nextCursor;
   }
-  return { address, positions, truncated, totals: await totals, readAt: now };
+  // The totals are extra: they are not waited for past the deadline.
+  return { address, positions, truncated, totals: await within(totals, Math.max(0, left())), readAt: now };
 }
