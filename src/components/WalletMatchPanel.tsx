@@ -111,11 +111,13 @@ function timesNote(c: WalletCheck, m: PositionMatch, liq: CheckResult | null, ca
   else if (m.exit === "not_on_card") out.push("The card prints no exit price, so only the opening time was taken.");
   else if (p.status === "open") out.push("The position is still partly open in the wallet, so only its opening time was taken.");
   else out.push("The card's exit is not the position's average exit (it may show one fill of several), so only the opening time was taken.");
-  if (c.cross && card.marginMode === "isolated") out.push("The card says isolated margin, but the wallet holds the position in its cross-margin account.");
+  const conflict = c.cross && card.marginMode === "isolated";
   if (liq && liq.status !== "skipped") {
     out.push(c.times.exit != null ? "The liquidation check above followed the price from the opening to the closing." : "The liquidation check above started from the opening.");
   } else if (c.cross && liq?.summary.startsWith("Cross margin")) {
-    out.push("The position is in Phoenix's cross-margin account: its liquidation depends on the whole account, not on the card's leverage, so the liquidation check does not apply.");
+    out.push(
+      `${conflict ? "The card says isolated margin, but the wallet holds the position in its cross-margin account" : "The position is in Phoenix's cross-margin account"}: its liquidation depends on the whole account, not on the card's leverage, so the liquidation check does not apply.`,
+    );
   } else if (liq) {
     out.push(`The liquidation check did not run: ${liq.summary}`);
   }
