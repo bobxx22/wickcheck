@@ -204,10 +204,10 @@ export function WalletView() {
                       <tr className="text-[11px] tracking-[0.04em] text-muted uppercase">
                         <th className="px-4 py-2.5 font-mono font-semibold">Closed, UTC</th>
                         <th className="px-2 py-2.5 font-mono font-semibold">Market</th>
+                        <th className="px-2 py-2.5 text-right font-mono font-semibold">Result</th>
                         <th className="px-2 py-2.5 font-mono font-semibold">Held</th>
                         <th className="px-2 py-2.5 text-right font-mono font-semibold">Entry</th>
                         <th className="px-2 py-2.5 text-right font-mono font-semibold">Exit</th>
-                        <th className="px-2 py-2.5 text-right font-mono font-semibold">Result</th>
                         <th className="px-4 py-2.5 font-mono font-semibold" />
                       </tr>
                     </thead>
@@ -219,12 +219,12 @@ export function WalletView() {
                             {p.market} <span className={p.side === "long" ? "text-good" : "text-bad"}>{p.side}</span>
                             {p.subaccount > 0 && <span className="text-muted"> · isolated</span>}
                           </td>
+                          <td className={`px-2 py-2 text-right font-mono font-medium whitespace-nowrap tabular-nums ${p.status === "open" ? "text-muted" : p.netPnl >= 0 ? "text-good" : "text-bad"}`}>
+                            {p.status === "open" ? "–" : fmtUsd(p.netPnl)}
+                          </td>
                           <td className="px-2 py-2 whitespace-nowrap text-ink-2">{fmtAgo((p.closedAt ?? h.readAt) - p.openedAt)}</td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-ink">{fmtPrice(p.entryPrice)}</td>
                           <td className="px-2 py-2 text-right font-mono tabular-nums text-ink">{p.exitPrice != null ? fmtPrice(p.exitPrice) : "–"}</td>
-                          <td className={`px-2 py-2 text-right font-mono font-medium tabular-nums ${p.status === "open" ? "text-muted" : p.netPnl >= 0 ? "text-good" : "text-bad"}`}>
-                            {p.status === "open" ? "–" : fmtUsd(p.netPnl)}
-                          </td>
                           <td className="px-4 py-2 text-[12px] whitespace-nowrap text-muted">{ending(p)}</td>
                         </tr>
                       ))}

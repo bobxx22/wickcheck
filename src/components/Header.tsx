@@ -27,9 +27,9 @@ export function Header() {
           </Link>
           <HeaderNav />
         </div>
-        <div className="flex items-center gap-2 font-mono text-[11.5px] text-muted">
+        <div className="hidden items-center gap-2 font-mono text-[11.5px] text-muted sm:flex">
           <span className="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true" />
-          <span className="hidden sm:inline md:hidden">No login</span>
+          <span className="md:hidden">No login</span>
           <span className="hidden md:inline">No login. Screenshots are not stored.</span>
         </div>
       </div>

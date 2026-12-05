@@ -28,6 +28,8 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
   const [problem, setProblem] = useState<string | null>(null);
   const [canShareFiles, setCanShareFiles] = useState(false);
   const [canCopyImage, setCanCopyImage] = useState(false);
+  /** Shown to copy by hand when the browser does not allow writing to the clipboard. */
+  const [manualLink, setManualLink] = useState<string | null>(null);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
@@ -68,11 +70,14 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
 
   async function copyLink() {
     setProblem(null);
+    const url = link();
     try {
-      await navigator.clipboard.writeText(link());
+      await navigator.clipboard.writeText(url);
+      setManualLink(null);
       flash("link");
     } catch {
-      setProblem("The browser did not allow copying. Long-press or right-click the address instead.");
+      setManualLink(url);
+      setProblem("The browser did not allow copying. Copy the link from the box below.");
     }
   }
 
@@ -151,6 +156,15 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
           </div>
           <p className="mt-2 text-[12px] leading-[1.45] text-muted">The link opens these numbers here and checks them again, so anyone can see the evidence for themselves.</p>
         </div>
+      )}
+      {manualLink && (
+        <input
+          readOnly
+          aria-label="Link to these numbers"
+          className="field mt-2 h-8 font-mono text-[11.5px]"
+          value={manualLink}
+          onFocus={(e) => e.currentTarget.select()}
+        />
       )}
       <p role="status" className={problem ? "mt-2 text-[12.5px] text-bad" : "sr-only"}>
         {problem ?? (done === "link" ? "Link copied" : done === "image" ? "Image copied" : "")}
