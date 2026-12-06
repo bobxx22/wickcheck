@@ -158,31 +158,30 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.roundRect(x, y, w, h, r);
 }
 
-/** The site's mark: a candle and a check, as in the header. */
+/** The site's mark, as in the header: a magnifier with a candle in it (drawn on a 40-unit grid). */
 function drawMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
-  ctx.fillStyle = COLOR.ink;
-  roundRect(ctx, x, y, size, size, size * 0.29);
-  ctx.fill();
-  const s = size / 28;
-  const ox = x + 6 * s;
-  const oy = y + 6 * s;
+  const s = size / 40;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 1.4 * s;
+  ctx.strokeStyle = COLOR.ink;
+  ctx.lineWidth = 3.2 * s;
   ctx.beginPath();
-  ctx.moveTo(ox + 5 * s, oy + 2.25 * s);
-  ctx.lineTo(ox + 5 * s, oy + 13.75 * s);
+  ctx.arc(x + 17 * s, y + 17 * s, 11 * s, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = "#ffffff";
-  roundRect(ctx, ox + 3.3 * s, oy + 5 * s, 3.4 * s, 5.5 * s, 0.9 * s);
-  ctx.fill();
-  ctx.strokeStyle = COLOR.mint;
-  ctx.lineWidth = 1.65 * s;
+  ctx.lineWidth = 3.6 * s;
   ctx.beginPath();
-  ctx.moveTo(ox + 8.5 * s, oy + 8.8 * s);
-  ctx.lineTo(ox + 10.4 * s, oy + 10.7 * s);
-  ctx.lineTo(ox + 13.6 * s, oy + 5.6 * s);
+  ctx.moveTo(x + 25 * s, y + 25 * s);
+  ctx.lineTo(x + 33 * s, y + 33 * s);
+  ctx.stroke();
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath();
+  ctx.moveTo(x + 17 * s, y + 9.5 * s);
+  ctx.lineTo(x + 17 * s, y + 24.5 * s);
+  ctx.stroke();
+  roundRect(ctx, x + 14 * s, y + 13.5 * s, 6 * s, 7 * s, 1.4 * s);
+  ctx.fillStyle = COLOR.mint;
+  ctx.fill();
+  ctx.lineWidth = 1.4 * s;
   ctx.stroke();
 }
 
@@ -238,7 +237,7 @@ export function drawShareCard(ctx: CanvasRenderingContext2D, c: ShareContent, fo
   const width = right - left;
 
   // The site.
-  drawMark(ctx, left, 64, 28);
+  drawMark(ctx, left - 2, 62, 32);
   text("wickcheck", left + 40, 86, sans(600, 22), COLOR.ink);
   text("PNL SCREENSHOT CHECK", right, 85, mono(600, 12.5), COLOR.muted, "right");
 

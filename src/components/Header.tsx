@@ -5,13 +5,12 @@ import { HeaderNav } from "./HeaderNav";
 export function Logo() {
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-white" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <path d="M5 2.25V13.75" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          <rect x="3.3" y="5" width="3.4" height="5.5" rx="0.9" fill="currentColor" />
-          <path d="M8.5 8.8L10.4 10.7L13.6 5.6" stroke="#a7e478" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </span>
+      <svg width="32" height="32" viewBox="0 0 40 40" fill="none" aria-hidden="true" className="shrink-0">
+        <circle cx="17" cy="17" r="11" stroke="#1c1c29" strokeWidth="3.2" />
+        <path d="M25 25l8 8" stroke="#1c1c29" strokeWidth="3.6" strokeLinecap="round" />
+        <path d="M17 9.5v15" stroke="#1c1c29" strokeWidth="1.6" strokeLinecap="round" />
+        <rect x="14" y="13.5" width="6" height="7" rx="1.4" fill="#a7e478" stroke="#1c1c29" strokeWidth="1.4" />
+      </svg>
       <span className="text-[17px] font-medium tracking-[-0.03em] text-ink">wickcheck</span>
     </span>
   );
