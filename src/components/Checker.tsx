@@ -1,10 +1,10 @@
 "use client";
 
-import { CircleExclamationPoint, ClipboardPaste, Clock, Link2, PencilLine, RefreshCw, RotateCcw, ShieldCheck, TriangleExclamationPoint, Upload } from "lucide-react";
+import { CircleExclamationPoint, ClipboardPaste, Clock, Link2, PencilLine, RefreshCw, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EMPTY_CARD, type CardFields } from "@/lib/check/types";
-import { prepareImage } from "@/lib/client/prepare-image";
+import { HEIF_NAME, ImageOpenError, prepareImage, type Prepared } from "@/lib/client/prepare-image";
 import { decodeShared, type Shared } from "@/lib/client/share-link";
 import { EXAMPLES, type Example } from "@/lib/examples";
 import type { CheckResponse } from "@/lib/server/check-card";
@@ -21,7 +21,13 @@ import { VerdictPanel } from "./VerdictPanel";
 import { WalletMatchPanel } from "./WalletMatchPanel";
 
 type Source = { kind: "image"; url: string } | { kind: "example"; example: Example } | { kind: "manual" } | { kind: "link" };
-type Step = "reading" | "checking" | null;
+type Step = "opening" | "reading" | "checking" | null;
+
+const STEP_LABEL: Record<NonNullable<Step>, string> = {
+  opening: "Opening the HEIC photo…",
+  reading: "Reading the card…",
+  checking: "Checking market candles…",
+};
 
 /** What a check was asked about. A report is shown as current only while the screen still asks the same. */
 interface Asked {
@@ -35,8 +41,41 @@ interface Asked {
 
 const NOTHING: Asked = { fields: EMPTY_CARD, seenAt: null, seenFrom: null, coinId: null, wallet: null };
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
-const CANNOT_OPEN = "This image could not be opened. Use a PNG, JPEG or WebP screenshot, or enter the numbers by hand.";
+/**
+ * iPhone photos are HEIC. Offered only where the browser cannot open HEIC itself (Chrome, Edge,
+ * Firefox): Safari and every iPhone or iPad browser hand the page a JPEG copy when HEIC is not
+ * asked for, and Safari has been reported to turn PNGs into HEIC when it is.
+ */
+const ACCEPT_HEIF = `${ACCEPT},image/heic,image/heif,.heic,.heif`;
+const CANNOT_OPEN = "This image could not be opened. Use a PNG, JPEG, WebP or HEIC image, or enter the numbers by hand.";
+const CANNOT_OPEN_HEIC = "This HEIC photo could not be opened. Take a screenshot of it or save it as JPEG, then try again. You can also enter the numbers by hand.";
+const NOT_A_CARD = "This picture does not look like a PnL card. Upload another screenshot, try a sample, or type the numbers in by hand.";
 const CHECK_FAILED = "The check could not be finished. Check the connection and try again.";
+
+/** Safari on a Mac, or any browser on an iPhone or iPad (an iPad reports itself as a Mac with a touch screen). */
+function appleWebKit(): boolean {
+  const ua = navigator.userAgent;
+  const iosDevice = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const macSafari = /Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|Edg\/|OPR\/|Firefox/.test(ua);
+  return iosDevice || macSafari;
+}
+
+/** The screenshot as the user's browser shows it; a file it cannot show (HEIC in Chrome) gets a note instead. */
+function Preview({ url }: { url: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) {
+    return <p className="rounded-[8px] border border-line bg-subtle px-3 py-6 text-center text-[12.5px] text-muted">This browser cannot show this file as it is.</p>;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- a local preview, never uploaded or optimized
+    <img
+      src={url}
+      alt="The screenshot being checked"
+      onError={() => setBroken(true)}
+      className="max-h-[300px] w-full rounded-[8px] border border-line bg-ink/[0.03] object-contain"
+    />
+  );
+}
 
 /** Empty text is a field the card does not print; the check takes at most 64 characters a field. */
 function clean(fields: CardFields): CardFields {
@@ -87,6 +126,11 @@ export function Checker() {
   const latest = useRef<Asked>(NOTHING);
   const focusVerdict = useRef(false);
   const focusHome = useRef(false);
+  /** The card the results area was last focused for: a new preview of the same card keeps the focus where it is. */
+  const focusedCard = useRef(0);
+  const fieldsArea = useRef<HTMLElement | null>(null);
+  /** False once the page is left: a photo still being opened is then not sent for reading. */
+  const mounted = useRef(false);
 
   const [source, setSource] = useState<Source | null>(null);
   const [fields, setFields] = useState<CardFields>(EMPTY_CARD);
@@ -99,12 +143,20 @@ export function Checker() {
   const [rechecking, setRechecking] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The reader saw no trading card in the image. */
+  const [notCard, setNotCard] = useState(false);
   const [took, setTook] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [dragging, setDragging] = useState(false);
   /** The one live region screen readers follow: steps, then the verdict. */
   const [announce, setAnnounce] = useState("");
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // A running timer while the answer is on its way: the target is within 10 seconds.
   useEffect(() => {
@@ -120,15 +172,17 @@ export function Checker() {
     return () => URL.revokeObjectURL(url);
   }, [source]);
 
-  // Focus follows the work: the results area for a new card, the verdict once it arrives, the
-  // first button when back on the home screen.
+  // Focus follows the work: the results area for a new card (the first field when typing by hand),
+  // the verdict once it arrives, the first button when back on the home screen.
   useEffect(() => {
     if (!source) {
       if (focusHome.current) chooseButton.current?.focus();
       focusHome.current = false;
       return;
     }
-    if (source.kind === "manual") workArea.current?.querySelector<HTMLInputElement>("input")?.focus();
+    if (focusedCard.current === generation.current) return;
+    focusedCard.current = generation.current;
+    if (source.kind === "manual") fieldsArea.current?.querySelector<HTMLInputElement>("input")?.focus();
     else workArea.current?.focus();
   }, [source]);
   useEffect(() => {
@@ -208,7 +262,7 @@ export function Checker() {
       setAnswer(null);
       setFailed(false);
       setError(null);
-      setNotice(null);
+      setNotCard(false);
       setTook(null);
       setElapsed(0);
       setStep(null);
@@ -221,30 +275,41 @@ export function Checker() {
 
   const handleImage = useCallback(
     async (file: File) => {
-      if (file.type && !file.type.startsWith("image/")) {
-        setError("That file is not an image. Drop a PNG, JPEG or WebP screenshot.");
+      if (file.type && !file.type.startsWith("image/") && !HEIF_NAME.test(file.name)) {
+        setError("That file is not an image. Use a PNG, JPEG, WebP or HEIC image.");
         return;
       }
       const card = begin({ kind: "image", url: URL.createObjectURL(file) });
-      const current = () => generation.current === card;
+      const current = () => mounted.current && generation.current === card;
       setStep("reading");
       setAnnounce("Reading the card");
-      let blob: Blob;
+      let prepared: Prepared;
       try {
-        blob = await prepareImage(file);
-      } catch {
+        prepared = await prepareImage(file, () => {
+          if (!current()) return;
+          setStep("opening");
+          setAnnounce("Opening the HEIC photo");
+        });
+      } catch (err) {
         if (!current()) return;
         focusVerdict.current = false;
         setStep(null);
-        setError(CANNOT_OPEN);
-        setAnnounce(CANNOT_OPEN);
+        const message = err instanceof ImageOpenError && err.heif ? CANNOT_OPEN_HEIC : CANNOT_OPEN;
+        setError(message);
+        setAnnounce(message);
         return;
       }
       if (!current()) return;
+      if (prepared.converted) {
+        // The browser cannot show the original: the preview becomes the copy that is sent.
+        setSource({ kind: "image", url: URL.createObjectURL(prepared.blob) });
+        setStep("reading");
+        setAnnounce("Reading the card");
+      }
       let read: ReadResponse;
       try {
         const form = new FormData();
-        form.append("image", blob, "card.jpg");
+        form.append("image", prepared.blob, "card.jpg");
         const res = await fetch("/api/read", { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
         read = (await jsonOf<ReadResponse>(res)) ?? { ok: false, code: "unavailable", error: "Reading screenshots is not available right now. Enter the numbers by hand." };
       } catch (err) {
@@ -270,9 +335,8 @@ export function Checker() {
       if (!read.isPnlCard) {
         focusVerdict.current = false;
         setStep(null);
-        const message = "This image does not look like a trading position or a PnL card. You can still type its numbers in by hand.";
-        setNotice(message);
-        setAnnounce(message);
+        setNotCard(true);
+        setAnnounce(NOT_A_CARD);
         return;
       }
       const done = await runCheck(latest.current, false);
@@ -300,6 +364,14 @@ export function Checker() {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [handleImage]);
+
+  /** The file dialog. Which types it offers is decided here, in the browser, when it opens. */
+  function chooseFile() {
+    const input = fileInput.current;
+    if (!input) return;
+    input.accept = appleWebKit() ? ACCEPT : ACCEPT_HEIF;
+    input.click();
+  }
 
   async function pasteFromButton() {
     if (!navigator.clipboard?.read) {
@@ -438,7 +510,7 @@ export function Checker() {
           <div className="p-3.5 sm:p-6">
             {/* The whole zone takes a click or a dropped file; the buttons inside are the keyboard's way in. */}
             <div
-              onClick={() => fileInput.current?.click()}
+              onClick={chooseFile}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragging(true);
@@ -460,12 +532,12 @@ export function Checker() {
               <div className="text-[16px] font-medium tracking-[-0.015em] text-ink sm:text-[17px]">
                 Drop a PnL screenshot, press <kbd className="rounded border border-line-strong bg-card px-1.5 py-0.5 font-mono text-[12px] text-ink">Ctrl+V</kbd>, or choose an image
               </div>
-              <p className="mt-1 text-[13px] text-muted">A share card or a positions screen from any exchange. PNG, JPEG or WebP.</p>
+              <p className="mt-1 text-[13px] text-muted">A share card or a positions screen from any exchange. PNG, JPEG, WebP or HEIC.</p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5" onClick={(e) => e.stopPropagation()}>
                 <button
                   ref={chooseButton}
                   type="button"
-                  onClick={() => fileInput.current?.click()}
+                  onClick={chooseFile}
                   className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#272a28]"
                 >
                   <Upload className="h-4 w-4" aria-hidden="true" />
@@ -544,7 +616,7 @@ export function Checker() {
           </div>
           <p className="inset mt-9 px-4 py-3.5 text-[13px] text-ink-2">
             <strong className="font-medium text-ink">The limit:</strong> a careful fake built on real prices, or a trade on a demo account, passes these checks.
-            &ldquo;No contradictions found&rdquo; is not proof that the trade happened.
+            So &ldquo;No contradictions found&rdquo; is the best a screenshot can get, and it is not proof that the trade happened.
           </p>
         </div>
       </section>
@@ -567,7 +639,7 @@ export function Checker() {
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Check another
           </button>
-          <button type="button" onClick={() => fileInput.current?.click()} className="chip">
+          <button type="button" onClick={chooseFile} className="chip">
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             Upload a screenshot
           </button>
@@ -586,12 +658,6 @@ export function Checker() {
           <span>{error}</span>
         </p>
       )}
-      {notice && (
-        <p className="mb-4 flex items-start gap-2.5 rounded-[12px] border border-warn/25 bg-warn/7 px-4 py-3 text-[13.5px] text-warn">
-          <TriangleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{notice}</span>
-        </p>
-      )}
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
         {/* The results come first for reading and the keyboard; on wide screens they sit on the right. */}
@@ -599,7 +665,7 @@ export function Checker() {
           {step ? (
             <div className="panel p-8 text-center sm:p-10">
               <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-line border-t-ink" aria-hidden="true" />
-              <div className="text-[17px] font-medium text-ink">{step === "reading" ? "Reading the card…" : "Checking market candles…"}</div>
+              <div className="text-[17px] font-medium text-ink">{STEP_LABEL[step]}</div>
               <p className="mt-1.5 font-mono text-[12px] text-muted tabular-nums" aria-hidden="true">
                 {elapsed.toFixed(1)} s
               </p>
@@ -646,6 +712,37 @@ export function Checker() {
                 </div>
               </div>
             </>
+          ) : notCard && !rechecking && !pending ? (
+            <div className="panel p-6 sm:p-8">
+              <div className="eyebrow mb-1.5">What to upload</div>
+              <h2 className="text-[20px] font-medium tracking-[-0.02em] text-ink">This picture doesn&apos;t look like a PnL card</h2>
+              <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.55] text-ink-2">
+                A PnL card is the picture an exchange app makes when you share a position or a closed trade: look for a share button on the position, or on the
+                trade in the history. It shows the pair, long or short, the leverage, the entry and exit prices and the profit or loss in percent. A screenshot of
+                the open positions screen works too.
+              </p>
+              <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.55] text-ink-2">If the card is inside a chat or a post, crop the screenshot to the card.</p>
+              <button
+                type="button"
+                onClick={chooseFile}
+                className="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#272a28]"
+              >
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                Upload another screenshot
+              </button>
+              <div className="mt-5 border-t border-line pt-4">
+                <div className="eyebrow mb-2">No card at hand? Try a sample</div>
+                <div className="flex flex-wrap gap-2">
+                  {EXAMPLES.map((ex) => (
+                    <button key={ex.id} type="button" className="chip" onClick={() => void loadExample(ex)}>
+                      {ex.label}
+                      <span className="font-mono text-[10px] text-muted">sample</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-4 text-[12.5px] text-muted">If this is a card after all, type its numbers into the fields.</p>
+            </div>
           ) : (
             <div className="panel p-8 text-center">
               {rechecking || pending ? (
@@ -673,15 +770,14 @@ export function Checker() {
           )}
         </div>
 
-        <aside className="min-w-0 space-y-4 lg:order-1">
+        <aside ref={fieldsArea} className="min-w-0 space-y-4 lg:order-1">
           {source.kind === "image" && (
             <div className="panel p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
                 <span className="eyebrow">Your screenshot</span>
-                <span className="text-[11px] text-muted">Preview only: a smaller copy was sent for reading and not kept</span>
+                <span className="text-[11px] text-muted">Preview only: just a smaller copy is sent for reading, and it is not kept</span>
               </div>
-              {/* eslint-disable-next-line @next/next/no-img-element -- a local preview, never uploaded or optimized */}
-              <img src={source.url} alt="The screenshot being checked" className="max-h-[300px] w-full rounded-[8px] border border-line bg-ink/[0.03] object-contain" />
+              <Preview key={source.url} url={source.url} />
             </div>
           )}
           {source.kind === "example" && <SampleCard example={source.example} />}
@@ -701,10 +797,10 @@ export function Checker() {
             <div className="mb-3">
               <div className="eyebrow">{source.kind === "image" ? "Read from the card" : "The card's numbers"}</div>
               <p className="mt-0.5 text-[12px] text-muted">
-                {step === "reading" ? "The fields fill in when the card has been read." : "Type them exactly as printed. Every change is checked again."}
+                {step === "reading" || step === "opening" ? "The fields fill in when the card has been read." : "Type them exactly as printed. Every change is checked again."}
               </p>
             </div>
-            <fieldset disabled={step === "reading"} className="min-w-0 disabled:opacity-60">
+            <fieldset disabled={step === "reading" || step === "opening"} className="min-w-0 disabled:opacity-60">
               <FieldsForm fields={fields} onChange={editField} />
             </fieldset>
           </div>

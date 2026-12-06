@@ -28,7 +28,8 @@ export interface AskedFor {
   seenFrom: number | null;
 }
 
-export const SHARE_LIMIT = "A careful fake built on real prices passes these checks, so “No contradictions found” is not proof that the trade happened.";
+export const SHARE_LIMIT =
+  "A careful fake built on real prices, or a trade on a demo account, passes these checks. So “No contradictions found” is the best a screenshot can get, and it is not proof that the trade happened.";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 

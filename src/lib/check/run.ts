@@ -37,8 +37,8 @@ import {
 } from "./types";
 
 export const DISCLAIMER =
-  "These checks catch numbers that contradict each other or the market. A careful fake built on real prices passes them, " +
-  "so “No contradictions found” is not proof that the trade happened.";
+  "These checks catch numbers that contradict each other or the market. A careful fake built on real prices, or a trade on a demo account, " +
+  "passes them, so “No contradictions found” is not proof that the trade happened.";
 
 /** How long after the screenshot a post still counts as fresh. */
 export const FRESH_WINDOW_MS = 24 * HOUR;

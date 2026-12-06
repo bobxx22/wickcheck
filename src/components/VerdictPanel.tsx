@@ -1,10 +1,12 @@
-import { CircleCheck, CircleExclamationPoint, CircleQuestionMark, RefreshCw } from "lucide-react";
+import { ArrowRight, CircleExclamationPoint, CircleQuestionMark, RefreshCw, SearchCheck } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode, Ref } from "react";
 
 import type { CheckReport } from "@/lib/check/types";
-import { VERDICT_STYLE } from "@/lib/client/format";
+import { VERDICT_MEANING, VERDICT_STYLE } from "@/lib/client/format";
 
-const ICON = { mismatch: CircleExclamationPoint, no_contradictions: CircleCheck, not_enough_data: CircleQuestionMark };
+// A pass is "searched, nothing found": the tick sits inside a magnifier, not alone as a seal of approval.
+const ICON = { mismatch: CircleExclamationPoint, no_contradictions: SearchCheck, not_enough_data: CircleQuestionMark };
 
 interface Props {
   report: CheckReport;
@@ -18,7 +20,7 @@ interface Props {
   footer?: ReactNode;
 }
 
-/** One large verdict, why, and the limit of the check right under it. */
+/** One large verdict, what it means in plain words, why, and the limit of the check right under it. */
 export function VerdictPanel({ report, stale, failure, onRetry, headingRef, footer }: Props) {
   const style = VERDICT_STYLE[report.verdict];
   const Icon = ICON[report.verdict];
@@ -50,6 +52,9 @@ export function VerdictPanel({ report, stale, failure, onRetry, headingRef, foot
         <h2 ref={headingRef} tabIndex={-1} className={`text-[24px] font-semibold leading-[1.12] tracking-[-0.03em] outline-none sm:text-[32px] ${style.color}`}>
           {report.verdictLabel}
         </h2>
+        <p className="mt-2.5 max-w-[62ch] text-[15px] leading-[1.5] text-ink">
+          <strong className="font-semibold">What this means:</strong> {VERDICT_MEANING[report.verdict]}
+        </p>
         {reasons.length > 0 && (
           <ul className="mt-3 space-y-1.5 text-[14px] leading-[1.45] text-ink-2">
             {reasons.map((r, i) => (
@@ -62,7 +67,27 @@ export function VerdictPanel({ report, stale, failure, onRetry, headingRef, foot
             ))}
           </ul>
         )}
-        <p className="inset mt-4 px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-ink-2">{report.disclaimer}</p>
+        <div className="inset mt-4 space-y-1.5 px-3.5 py-3 text-[13px] leading-[1.5] text-ink-2">
+          <p>
+            <strong className="font-semibold text-ink">{report.verdict === "no_contradictions" ? "Why there is no “Confirmed”." : "The limit of the check."}</strong>{" "}
+            {report.disclaimer}
+          </p>
+          <p>
+            What does show a trade is the exchange&apos;s own record of it. On Phoenix, a perpetuals exchange on Solana, that record is public: anyone can
+            read a wallet&apos;s trades.{" "}
+            {/* A new tab: this result stays where it is. */}
+            <Link
+              href="/wallet"
+              target="_blank"
+              rel="noopener"
+              className="inline-flex items-center gap-1 font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink"
+            >
+              See a wallet&apos;s record
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">(opens in a new tab)</span>
+            </Link>
+          </p>
+        </div>
         {!stale && footer}
       </div>
     </section>

@@ -21,21 +21,26 @@ whether to pay for the chat, or to copy the trade, has no quick way to check it.
 
 ## What Wickcheck does
 
-1. **Drop a screenshot**: drag it in, press Ctrl+V, or choose a file. A share card or a positions
-   screen from any exchange is accepted; the tested set so far covers Bybit, BingX and one unbranded
-   exchange. You can also type the numbers in by hand.
+1. **Drop a screenshot**: drag it in, press Ctrl+V, or choose a file: PNG, JPEG, WebP, or an iPhone
+   HEIC photo, which is decoded in the browser. A share card or a positions screen from any exchange
+   is accepted; the tested set so far covers Bybit, BingX and one unbranded exchange. A picture that
+   is not a card gets an explanation of what a PnL card is and where it comes from. You can also
+   type the numbers in by hand.
 2. **The card's printed fields are read** into a form you can correct: exchange, pair, side,
    leverage, margin mode, prices, PnL, size, margin, liquidation price, date and time zone. Nothing
    is guessed, and names, nicknames and referral codes are left out. A correction is checked again
    at once, without reading the image again.
 3. **Plain code with tests gives the verdict, not a model.** There are three verdicts:
    - **Doesn't match the market**: a clear contradiction in the numbers or with the market.
-   - **No contradictions found**: nothing contradicts the card.
+   - **No contradictions found**: the market was at the card's prices, and nothing that could be
+     checked contradicts the card.
    - **Not enough data**: the data cannot decide either way.
 
-   The limit of the check always sits next to the verdict: a careful fake built on real prices, or
-   a trade on a demo account, passes these checks, so "No contradictions found" is not proof that the
-   trade happened.
+   Each verdict says what it means in plain words, and the limit of the check always sits next to
+   it: a careful fake built on real prices, or a trade on a demo account, passes these checks. So
+   "No contradictions found" is the best a screenshot can get, never "Confirmed". What does show a
+   trade is the exchange's own record of it, and on Phoenix anyone can read a wallet's trades (see
+   the next section).
 4. **Every finding shows its evidence**: the formula with the card's own numbers, the price range
    with its source and time, and a candle chart. The chart has intervals from 1 minute to 1 week and
    can be dragged and zoomed.
@@ -133,8 +138,9 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
 
 ## Privacy and cost limits
 
-- **The image.** The screenshot is shrunk in the browser (1280 px, JPEG) and sent to the Claude API
-  only to read its fields. Wickcheck never stores or logs it.
+- **The image.** The screenshot is shrunk in the browser (1280 px, JPEG; an iPhone HEIC photo is
+  decoded there first) and sent to the Claude API only to read its fields. Wickcheck never stores or
+  logs it.
 - **The cache.** Only the read fields are kept, by the image's hash. They are reused for 24 hours and
   deleted after two days, when the next reading is saved.
 - **No names.** Names, nicknames, user IDs and referral codes are not extracted: the reader is told
@@ -160,6 +166,8 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
   - Phoenix public API: wallets.
 - Reading: the Claude API (`claude-haiku-5-5`) with structured outputs. The image is treated as data,
   not instructions, and the call has no tools.
+- [heic-to](https://github.com/hoppergee/heic-to) (libheif, LGPL-3.0) decodes HEIC photos in the
+  browser, in a worker. It loads only for such a photo.
 - Vitest tests for the engine, the data clients, the server routes' logic and the wallet code. CI
   runs lint, type checks and the tests on every push.
 
@@ -194,7 +202,7 @@ The environment variables are listed in [.env.example](.env.example):
 | `src/lib/extract` | Reading a card's fields from an image. |
 | `src/lib/wallet` | Phoenix wallet positions, their summary, and matching a card to a position. |
 | `src/lib/server` | The routes' logic: checks, reading with limits, the Supabase store, wallet reads. |
-| `src/lib/client` | Browser-side code: shrinking the image before upload, the share image and link, the chart's candles. |
+| `src/lib/client` | Browser-side code: opening (HEIC too) and shrinking the image before upload, the share image and link, the chart's candles. |
 | `src/app`, `src/components` | The pages and the interface. |
 | `scripts/quality` | The quality run. |
 

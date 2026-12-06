@@ -78,10 +78,13 @@ Prices, percents, times and formulas always use `tabular-nums`.
     as text, exactly as printed. Edits re-run the check after a short pause, without reading the
     image again.
   - Right, in order (first in the page's reading order too, so a phone shows the verdict first):
-    1. The verdict panel: a 4 px top bar in the verdict color, the verdict, the reasons, and the
-       limit of the check in an inset. When the numbers on screen are no longer the ones the
-       verdict was computed for, the panel says "Out of date" and is dimmed until the new check
-       arrives, or offers "Try again" when it failed.
+    1. The verdict panel: a 4 px top bar in the verdict color, the verdict, what it means in plain
+       words, the reasons, and the limit of the check in an inset, titled "Why there is no
+       'Confirmed'" for a pass and "The limit of the check" otherwise. Under every verdict the
+       inset ends with a link to a Phoenix wallet's record: a trade's record, not a picture, is what
+       shows a trade. When the numbers on screen are no longer the ones the verdict was computed
+       for, the panel says "Out of date" and is dimmed until the new check arrives, or offers "Try
+       again" when it failed.
     2. "When the market was last at these prices": the main answer, with the question "When did you
        see this post?" (Just now, Yesterday, or a date and time). The answer never changes the
        verdict.
@@ -91,12 +94,15 @@ Prices, percents, times and formulas always use `tabular-nums`.
        checks that could not run are folded away. Each card shows the status badge, the summary, the
        formula with the card's numbers, and the price ranges with their source and time.
   - A line with the sources used and "Market data by CoinGecko".
+  - When the reader sees no trading card in the image, the right column explains what a PnL card is
+    and where it comes from (a share button on a position or a closed trade), and offers another
+    upload and the samples; the fields stay open for typing.
 
 ## 5. Motion
 
 - 150–200 ms transitions on color, border and shadow only.
-- Loading shows the current step ("Reading the card…", "Checking market candles…") and a running
-  timer, since the target is an answer within 10 seconds.
+- Loading shows the current step ("Opening the HEIC photo…", "Reading the card…", "Checking market
+  candles…") and a running timer, since the target is an answer within 10 seconds.
 - `prefers-reduced-motion: reduce` turns transitions off.
 
 ## 6. Words
@@ -104,3 +110,5 @@ Prices, percents, times and formulas always use `tabular-nums`.
 - Verdicts exactly: "Doesn't match the market", "No contradictions found", "Not enough data".
 - Never "fake", "scam", "real" or "genuine" about a card or a person.
 - The limit is always next to a verdict: a careful fake built on real prices passes these checks.
+- The best verdict is "No contradictions found", never "Confirmed": a picture cannot show that a
+  trade was made. Every verdict says what it means in plain words.

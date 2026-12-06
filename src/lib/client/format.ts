@@ -70,6 +70,17 @@ export const VERDICT_STYLE: Record<Verdict, { color: string; tint: string; line:
   not_enough_data: { color: "text-warn", tint: "bg-warn/7", line: "bg-warn", tag: "Cannot decide" },
 };
 
+/**
+ * The verdict in plain words, under the verdict itself. A pass is the best a picture can get and
+ * never a confirmation; a contradiction may be a misread digit; "not enough data" counts neither way.
+ */
+export const VERDICT_MEANING: Record<Verdict, string> = {
+  mismatch: "These numbers cannot all be true. First check that the fields match the card: one misread digit is enough to cause this.",
+  no_contradictions:
+    "The market was at the card's prices, and nothing that could be checked contradicts the card. That is the best result a screenshot can get, and still not a confirmation: a picture cannot show that the trade was made.",
+  not_enough_data: "The check cannot tell either way, for the reasons below. That counts neither for nor against the card.",
+};
+
 export const STATUS_STYLE: Record<CheckStatus, { label: string; className: string }> = {
   pass: { label: "Consistent", className: "text-good bg-good/8 border-good/25" },
   fail: { label: "Contradiction", className: "text-bad bg-bad/8 border-bad/25" },
