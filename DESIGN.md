@@ -26,7 +26,7 @@ was checked for at least 4.5:1 on the canvas, on a panel and in a well.
 | Contradiction | `bad` | `#B42318` | "Doesn't match the market", failing checks, falling candles |
 | Not enough data | `warn` | `#8F5100` | "Not enough data", checks that cannot tell, notes, liquidation line |
 | Reference | `info` | `#1D4ED8` | Entry line on the chart, matched time zone |
-| Accent | `lime` | `#A7E478` | Glows, the "sample" tag, the logo tick. Never text. |
+| Accent | `lime` | `#A7E478` | Glows, the "sample" tag, the candle in the logo. Never text. |
 | Accent, deep | `lime-deep` | `#5FA830` | Small marks and icons on light backgrounds |
 
 Status tints are the same colors at 6–9% opacity (`bg-good/8`), borders at 22–26% (`border-good/25`).
@@ -36,7 +36,8 @@ Status tints are the same colors at 6–9% opacity (`bg-good/8`), borders at 22�
 Loaded with `next/font/google`:
 
 - **Sans (`font-sans`):** Sora 300–600, for all text. 400 and 500 carry the page.
-- **Mono (`font-mono`):** JetBrains Mono 400–600, only for numbers, formulas and code.
+- **Mono (`font-mono`):** JetBrains Mono 400–600, for numbers, formulas and addresses, and for small caps labels:
+  field labels, check badges and table headers.
 
 Prices, percents, times and formulas always use `tabular-nums`.
 
@@ -61,7 +62,8 @@ Prices, percents, times and formulas always use `tabular-nums`.
 - Navigation: a white capsule with pill links; the active one is ink at 7.5%, never solid black.
 - Chips: 34 px high, fully round, white with a white rim; pressed chips are ink.
 - Inputs: 40 px high, radius 10 px, 1 px ink-at-12% border, ink border and a 3 px ring on focus.
-- Status badges: fully round, 11.5 px caps, tinted fill in the status color.
+- Status badges: the verdict tag is fully round, 11.5 px caps, tinted in the verdict color. Check badges are 10.5 px
+  mono caps with a 4 px radius, a tinted fill and a border.
 
 ## 4. Layout
 
@@ -88,16 +90,19 @@ Prices, percents, times and formulas always use `tabular-nums`.
        inset ends with a link to a Phoenix wallet's record: a trade's record, not a picture, is what
        shows a trade. When the numbers on screen are no longer the ones the verdict was computed
        for, the panel says "Out of date" and is dimmed until the new check arrives, or offers "Try
-       again" when it failed.
+       again" when it failed. Under it, "Share the result": an image or a link.
     2. "When the market was last at these prices": the main answer, with the question "When did you
        see this post?" (Just now, Yesterday, or a date and time). The answer never changes the
        verdict.
-    3. The price chart: candles with wicks, dashed entry line, solid exit line, dotted liquidation
+    3. For a Phoenix card, or one that names no exchange: "Is this trade in a Phoenix wallet?", an
+       optional wallet address that looks for the card's trade among its positions.
+    4. The price chart: candles with wicks, dashed entry line, solid exit line, dotted liquidation
        line, the matched time marked, hover readout, source and attribution under it.
-    4. The checks, as numbered cards: those that decided the verdict first, then passes and notes;
+    5. The checks, as numbered cards: those that decided the verdict first, then passes and notes;
        checks that could not run are folded away. Each card shows the status badge, the summary, the
        formula with the card's numbers, and the price ranges with their source and time.
-  - A line with the sources used and "Market data by CoinGecko".
+  - A line with the sources used and "Not financial or trading advice". "Powered by CoinGecko" sits under a chart
+    drawn from CoinGecko data and in the footer.
   - When the reader sees no trading card in the image, the right column explains what a PnL card is
     and where it comes from (a share button on a position or a closed trade), and offers another
     upload and the samples; the fields stay open for typing.

@@ -7,10 +7,14 @@ at hand? Press one of the three samples under the drop zone.
 
 **Video:** https://www.youtube.com/watch?v=IZEUfGdNb0o (2 minutes, demo with narration).
 
-Wickcheck reads the numbers printed on a PnL card and checks them against each other and against the
-market: CoinGecko prices, plus the exchange's own candles for Bybit, BingX and Phoenix cards. Most
-cards print no date, so it also shows when the market was last at the card's prices. On Phoenix, a
-perpetuals exchange on Solana, every trade is public: paste a wallet to see its record after fees, or
+Wickcheck is for anyone deciding whether to pay for a trading chat, or to copy a trade, because of a
+PnL card: the picture an exchange app makes when you share a trade's result. It reads the numbers
+printed on the card and checks them against each other and against the market: CoinGecko prices,
+plus the exchange's own candles for Bybit, BingX and Phoenix cards. Most cards print no date, so it
+also shows when the market was last at the card's prices.
+
+A picture can only be checked for contradictions. A trade on Phoenix, a perpetuals exchange on
+Solana, can be found in the wallet's public record: paste a wallet to see its record after fees, or
 to find a card's trade among its positions.
 
 ![The result screen for one of the site's samples](docs/result.png)
@@ -44,8 +48,8 @@ whether to pay for the chat, or to copy the trade, has no quick way to check it.
    trade is the exchange's own record of it, and on Phoenix anyone can read a wallet's trades (see
    the next section).
 4. **Every finding shows its evidence**: the formula with the card's own numbers, the price range
-   with its source and time, and a candle chart. The chart has intervals from 1 minute to 1 week and
-   can be dragged and zoomed.
+   with its source and time, and a candle chart. The chart can be dragged and zoomed. Its interval
+   goes up to 1 week, and down to 1 minute when the card's exchange gave minute candles.
 
 <details>
 <summary><b>The checks in detail</b></summary>
@@ -118,7 +122,8 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
   plus 4 more images of them: a full phone screenshot, a copy after messenger compression, a 330 px
   copy at JPEG quality 35, and one with an injected instruction. This number matters most: a false
   accusation is worse than a miss.
-- **Edited copies caught: 24 of 62**, and 8 more get "Not enough data". By rule:
+- **Edited copies caught: 24 of 62**, and 8 more get "Not enough data". The 62 are typed-in copies of
+  the 9 cards, edited by fixed rules. By rule:
   - doubled percent: 9 of 9 caught;
   - percent raised by 10%: 8 of 9;
   - PnL amount × 10: 4 of 4;
@@ -132,7 +137,9 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
   it is the limit shown with every verdict.
 - **Freshness:** with the post time set to the moment of the run, the check showed all 9 unedited
   cards as older than the post. The smallest gap it could prove was 30 hours, the largest 37 days.
-- **All 17 test images were read as printed**, including a picture that is not a card.
+- **All 17 test images were read correctly**: nine key fields (pair, side, leverage, entry, exit,
+  PnL percent and amount, liquidation price, printed time) matched a hand transcription, numbers
+  compared by value, and the picture that is not a card was read as not a card.
 - **Speed and cost:** the median is 2.0 s from image to verdict and the slowest is 2.9 s, not
   counting the upload. Reading one image costs about $0.0003.
 - **Code reviews:** four rounds, each looking for ways the checks could accuse an unedited card.
@@ -175,20 +182,25 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
 
 ## Run it locally
 
+Use Node.js 24, as CI does. The test runner (Vitest 5) does not run on Node 20.
+
 ```bash
-npm install
-cp .env.example .env          # then fill in the values
+npm ci                        # the versions in package-lock.json, as CI installs them
+cp .env.example .env          # Windows cmd: copy .env.example .env; then fill in the values
 npm run dev                   # http://localhost:3000
 npm test
-npm run quality -- --fields   # the field copies only; needs COINGECKO_API_KEY
-npm run quality               # also the images: needs CLAUDE_API_KEY and the local samples/ and research/stage0/; updates docs/quality.md
+npm run quality -- --fields   # the field copies only; needs COINGECKO_API_KEY; rewrites docs/quality.md without the image results
+npm run quality               # also the images: needs CLAUDE_API_KEY and the samples/ and research/stage0/ folders, which are not in the repository; rewrites docs/quality.md
 ```
+
+With every value left empty, `npm run dev` and `npm test` still work: typed-in numbers get the
+arithmetic checks, and the Wallet tab reads Phoenix.
 
 The environment variables are listed in [.env.example](.env.example):
 
 | Variable | What it is for |
 |---|---|
-| `COINGECKO_API_KEY` | CoinGecko Pro API. |
+| `COINGECKO_API_KEY` | CoinGecko prices. The code calls the Pro API, so it needs a Pro key. Without it, only Bybit, BingX and Phoenix cards are compared with the market, on those exchanges' own candles; the samples name no exchange, so two of the three then get "Not enough data". |
 | `CLAUDE_API_KEY` | Reading screenshots. Without it, the numbers can still be typed in. |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Shared limits and cache; without them both stay in memory. The schema is [supabase/schema.sql](supabase/schema.sql). |
 | `IP_HASH_SALT` | The salt for the network hash. Set it: without it a fixed public salt is used. |
