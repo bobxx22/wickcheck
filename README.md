@@ -5,6 +5,8 @@
 **Live:** https://wickcheck.vercel.app. No login, nothing to install, works on a phone. No screenshot
 at hand? Press one of the three samples under the drop zone.
 
+**Video:** https://www.youtube.com/watch?v=IZEUfGdNb0o (2 minutes, demo with narration).
+
 Wickcheck reads the numbers printed on a PnL card and checks them against each other and against the
 market: CoinGecko prices, plus the exchange's own candles for Bybit, BingX and Phoenix cards. Most
 cards print no date, so it also shows when the market was last at the card's prices. On Phoenix, a
