@@ -2,26 +2,30 @@
 
 /* The design system: DESIGN.md. Colors and fonts are Tailwind theme values (bg-canvas, text-ink). */
 @theme {
-  --color-canvas: #fbfbf9;
-  --color-subtle: #f5f6f3;
+  --color-canvas: #f0f0f2;
+  --color-subtle: #e9e9ed;
   --color-card: #ffffff;
-  --color-hover: #f1f2ef;
-  --color-ink: #0f1110;
-  --color-ink-2: #3d423f;
-  --color-muted: #646a66;
-  --color-line: #e8e9e6;
-  --color-line-strong: #cfd2cd;
-  --color-grid: #e1e3df;
-  --color-good: #0e7a43;
+  --color-hover: #e6e6eb;
+  --color-ink: #1c1c29;
+  --color-ink-2: #4a4a57;
+  --color-muted: #63636f;
+  --color-line: #e1e1e7;
+  --color-line-strong: #c9c9d2;
+  --color-grid: #e3e3e9;
+  --color-good: #3b7a1e;
   --color-bad: #b42318;
   --color-warn: #8f5100;
   --color-info: #1d4ed8;
+  --color-lime: #a7e478;
+  --color-lime-deep: #5fa830;
 
-  --font-sans: var(--font-space-grotesk), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--font-sora), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --shadow-panel: 0 1px 2px rgba(15, 17, 16, 0.04), 0 8px 24px rgba(15, 17, 16, 0.045);
-  --shadow-chip: 0 1px 2px rgba(15, 17, 16, 0.03);
+  /* Glass: a white rim and a hairline, not a heavy drop shadow. */
+  --shadow-glass: 0 0 1px rgba(0, 0, 0, 0.1), inset 0 2px 0 rgba(255, 255, 255, 0.3);
+  --shadow-panel: 0 0 1px rgba(0, 0, 0, 0.1), inset 0 2px 0 rgba(255, 255, 255, 0.3), 0 16px 40px -24px rgba(28, 28, 41, 0.22);
+  --shadow-chip: 0 0 1px rgba(0, 0, 0, 0.12);
 }
 
 html,
@@ -33,60 +37,131 @@ body {
 }
 
 @layer components {
+  /* A frosted card on the grey canvas. */
   .panel {
-    background-color: var(--color-card);
-    border: 1px solid var(--color-line);
-    border-radius: 16px;
+    background-color: rgba(252, 252, 252, 0.62);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border: 1px solid #ffffff;
+    border-radius: 24px;
     box-shadow: var(--shadow-panel);
   }
 
+  /* A well inside a card: formulas, limits, media. */
   .inset {
-    background-color: var(--color-subtle);
-    border: 1px solid var(--color-line);
-    border-radius: 10px;
+    background-color: rgba(28, 28, 41, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 16px;
   }
 
   .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--color-muted);
   }
 
+  /* A well with the lime light in its middle, for a card's picture area. */
+  .inset-glow {
+    background:
+      radial-gradient(closest-side, rgba(167, 228, 120, 0.42), rgba(167, 228, 120, 0.1) 62%, transparent),
+      rgba(28, 28, 41, 0.035);
+  }
+
+  /* A soft lime light behind the main working panel. */
+  .glow {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .glow::before {
+    content: "";
+    position: absolute;
+    inset: -22% -12%;
+    z-index: -1;
+    background: radial-gradient(closest-side, rgba(167, 228, 120, 0.55), rgba(167, 228, 120, 0.28) 62%, transparent);
+    filter: blur(12px);
+    pointer-events: none;
+  }
+
   .field {
     width: 100%;
-    height: 36px;
-    padding: 0 10px;
-    border-radius: 8px;
-    border: 1px solid var(--color-line);
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(28, 28, 41, 0.12);
     background-color: var(--color-card);
     color: var(--color-ink);
-    font-size: 13.5px;
+    font-size: 14px;
     transition:
       border-color 150ms ease,
       box-shadow 150ms ease;
   }
 
   .field:hover {
-    border-color: var(--color-line-strong);
+    border-color: rgba(28, 28, 41, 0.24);
   }
 
   .field:focus {
     outline: none;
     border-color: var(--color-ink);
-    box-shadow: 0 0 0 2px rgba(15, 17, 16, 0.08);
+    box-shadow: 0 0 0 3px rgba(28, 28, 41, 0.08);
+  }
+
+  .btn-primary,
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 48px;
+    padding: 0 24px;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 400;
+    white-space: nowrap;
+    transition:
+      background-color 180ms ease,
+      box-shadow 180ms ease,
+      transform 180ms ease;
+  }
+
+  .btn-primary {
+    background-color: var(--color-ink);
+    color: #ffffff;
+  }
+
+  .btn-primary:hover {
+    background-color: #2d2d3d;
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-secondary {
+    background-color: #ffffff;
+    color: var(--color-ink);
+    box-shadow: var(--shadow-glass);
+  }
+
+  .btn-secondary:hover {
+    box-shadow:
+      var(--shadow-glass),
+      0 6px 16px -10px rgba(28, 28, 41, 0.35);
   }
 
   .chip {
-    height: 32px;
-    padding: 0 12px;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 999px;
-    border: 1px solid var(--color-line);
-    background-color: var(--color-card);
+    border: 1px solid #ffffff;
+    background-color: rgba(255, 255, 255, 0.85);
     box-shadow: var(--shadow-chip);
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--color-ink);
     display: inline-flex;
@@ -95,12 +170,14 @@ body {
     cursor: pointer;
     transition:
       background-color 150ms ease,
-      border-color 150ms ease;
+      box-shadow 150ms ease;
   }
 
   .chip:hover {
-    border-color: var(--color-line-strong);
-    background-color: var(--color-canvas);
+    background-color: #ffffff;
+    box-shadow:
+      var(--shadow-chip),
+      0 4px 12px -8px rgba(28, 28, 41, 0.35);
   }
 
   .chip[aria-pressed="true"] {

@@ -22,7 +22,11 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub?:
   return (
     <div className="inset px-3.5 py-3">
       <div className="eyebrow">{label}</div>
-      <div className={`mt-1 font-mono text-[20px] font-semibold tabular-nums tracking-[-0.02em] ${tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : "text-ink"}`}>{value}</div>
+      <div
+        className={`mt-1 font-mono text-[20px] font-semibold tabular-nums tracking-[-0.02em] ${tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : "text-ink"}`}
+      >
+        {value}
+      </div>
       {sub && <div className="mt-0.5 text-[12px] leading-[1.4] text-muted">{sub}</div>}
     </div>
   );
@@ -30,7 +34,15 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub?:
 
 const tone = (n: number) => (n > 0 ? "good" : n < 0 ? "bad" : undefined);
 const ending = (p: WalletPosition) =>
-  p.status === "open" ? "open" : p.closeReason === "liquidated" ? "liquidated" : p.closeReason === "adl" ? "auto-deleveraged" : p.closeReason === "reversed" ? "reversed" : "";
+  p.status === "open"
+    ? "open"
+    : p.closeReason === "liquidated"
+      ? "liquidated"
+      : p.closeReason === "adl"
+        ? "auto-deleveraged"
+        : p.closeReason === "reversed"
+          ? "reversed"
+          : "";
 
 /**
  * A wallet's Phoenix perpetuals positions, newest first, read only: what its closed trades add up to after
@@ -104,7 +116,9 @@ export function WalletView() {
       setError(NOT_ADDRESS);
       return;
     }
-    router.replace(`/wallet?address=${encodeURIComponent(address)}`, { scroll: false });
+    router.replace(`/wallet?address=${encodeURIComponent(address)}`, {
+      scroll: false,
+    });
     void load(address);
   }
 
@@ -112,53 +126,51 @@ export function WalletView() {
   const s = answer?.summary;
   const rows = h ? (all ? h.positions : h.positions.slice(0, SHOWN)) : [];
   return (
-    <section className="mx-auto max-w-[1160px] px-3.5 pt-5 pb-10 sm:px-5 sm:pt-11">
-      <div className="mx-auto mb-4 max-w-[660px] text-center sm:mb-7">
-        <h1 className="text-[27px] leading-[1.1] font-medium tracking-[-0.035em] text-ink sm:text-[44px]">The record, not one card</h1>
-        <p className="mt-2 text-[14px] leading-[1.45] text-ink-2 sm:text-[17px]">
-          Paste a Solana wallet to see its Phoenix perpetuals trades, newest first: the result after fees, the worst trade, the share of winners. Read only: nothing
-          to connect or sign.
+    <section className="mx-auto max-w-[1160px] px-3.5 pt-7 pb-16 sm:px-6 sm:pt-16 sm:pb-24">
+      <div className="mx-auto mb-8 max-w-[860px] text-center sm:mb-12">
+        <h1 className="text-[38px] leading-[1.02] font-medium tracking-[-0.04em] text-ink sm:text-[60px] lg:text-[72px]">The record, not one card</h1>
+        <p className="mx-auto mt-4 max-w-[52ch] text-[16px] leading-[1.6] text-ink/75 sm:mt-6 sm:text-[19px]">
+          Paste a Solana wallet to see its Phoenix perpetuals trades, newest first: the result after fees, the worst trade, the share of winners. Read only:
+          nothing to connect or sign.
         </p>
       </div>
 
-      <div className="panel mx-auto max-w-[900px] p-3.5 sm:p-5">
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <label htmlFor={inputId} className="sr-only">
-            Solana wallet address
-          </label>
-          <input
-            id={inputId}
-            className="field h-10 min-w-0 flex-1 basis-[280px] font-mono text-[13px]"
-            placeholder="Solana wallet address"
-            autoComplete="off"
-            spellCheck={false}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#272a28] disabled:opacity-60"
+      <div className="glow mx-auto max-w-[920px]">
+        <div className="panel p-3.5 sm:p-5">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
           >
-            <Search className="h-4 w-4" aria-hidden="true" />
-            {loading ? "Reading Phoenix…" : "Show history"}
-          </button>
-        </form>
-        {error && (
-          <p role="alert" className="mt-3 flex items-start gap-2 rounded-[10px] border border-bad/25 bg-bad/6 px-3.5 py-2.5 text-[13px] text-bad">
-            <CircleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {error}
-          </p>
-        )}
+            <label htmlFor={inputId} className="sr-only">
+              Solana wallet address
+            </label>
+            <input
+              id={inputId}
+              className="field h-11 min-w-0 flex-1 basis-[280px] font-mono text-[13px]"
+              placeholder="Solana wallet address"
+              autoComplete="off"
+              spellCheck={false}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <button type="submit" disabled={loading} className="btn-primary h-11 w-full shrink-0 sm:w-auto">
+              <Search className="h-4 w-4" aria-hidden="true" />
+              {loading ? "Reading Phoenix…" : "Show history"}
+            </button>
+          </form>
+          {error && (
+            <p role="alert" className="mt-3 flex items-start gap-2 rounded-[12px] border border-bad/25 bg-bad/6 px-3.5 py-2.5 text-[13px] text-bad">
+              <CircleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {error}
+            </p>
+          )}
+        </div>
       </div>
 
-      <div aria-live="polite" aria-busy={loading} className="mt-5">
+      <div aria-live="polite" aria-busy={loading} className="mt-6">
         {h && s && (
           <div className="space-y-4">
             <div className="panel p-4 sm:p-5">
@@ -173,7 +185,9 @@ export function WalletView() {
                 </span>
               </div>
               {h.positions.length === 0 ? (
-                <p className="mt-2 text-[14px] text-ink-2">This wallet has no Phoenix perpetuals positions. A trade from it would have to be on another exchange or in another wallet.</p>
+                <p className="mt-2 text-[14px] text-ink-2">
+                  This wallet has no Phoenix perpetuals positions. A trade from it would have to be on another exchange or in another wallet.
+                </p>
               ) : (
                 <>
                   <div className="mt-3.5 grid grid-cols-2 gap-2.5 md:grid-cols-3">
@@ -184,7 +198,11 @@ export function WalletView() {
                       tone={tone(s.net)}
                       sub={`after ${fmtUsd(s.fees, false)} of fees and ${fmtUsd(s.funding)} funding`}
                     />
-                    <Tile label="Winning trades" value={s.winShare != null ? `${Math.round(s.winShare * 100)}%` : "–"} sub={`${s.wins} won, ${s.losses} lost after fees`} />
+                    <Tile
+                      label="Winning trades"
+                      value={s.winShare != null ? `${Math.round(s.winShare * 100)}%` : "–"}
+                      sub={`${s.wins} won, ${s.losses} lost after fees`}
+                    />
                     <Tile
                       label="Worst trade"
                       value={s.worst ? fmtUsd(s.worst.netPnl) : "–"}
@@ -230,12 +248,16 @@ export function WalletView() {
                     <tbody>
                       {rows.map((p) => (
                         <tr key={p.id} className="border-t border-line">
-                          <td className="px-4 py-2 font-mono whitespace-nowrap tabular-nums text-ink-2">{p.closedAt != null ? fmtUtc(p.closedAt).replace(" UTC", "") : "–"}</td>
+                          <td className="px-4 py-2 font-mono whitespace-nowrap tabular-nums text-ink-2">
+                            {p.closedAt != null ? fmtUtc(p.closedAt).replace(" UTC", "") : "–"}
+                          </td>
                           <td className="px-2 py-2 whitespace-nowrap text-ink">
                             {p.market} <span className={p.side === "long" ? "text-good" : "text-bad"}>{p.side}</span>
                             {p.subaccount > 0 && <span className="text-muted"> · isolated</span>}
                           </td>
-                          <td className={`px-2 py-2 text-right font-mono font-medium whitespace-nowrap tabular-nums ${p.status === "open" ? "text-muted" : p.netPnl >= 0 ? "text-good" : "text-bad"}`}>
+                          <td
+                            className={`px-2 py-2 text-right font-mono font-medium whitespace-nowrap tabular-nums ${p.status === "open" ? "text-muted" : p.netPnl >= 0 ? "text-good" : "text-bad"}`}
+                          >
                             {p.status === "open" ? "–" : fmtUsd(p.netPnl)}
                           </td>
                           <td className="px-2 py-2 whitespace-nowrap text-ink-2">{fmtAgo((p.closedAt ?? h.readAt) - p.openedAt)}</td>
@@ -259,8 +281,8 @@ export function WalletView() {
 
             <div className="space-y-1 px-1 text-[11.5px] text-muted">
               <p>
-                Only this wallet&apos;s Phoenix account (cross margin and isolated subaccounts). Other wallets of the same trader are not visible from here, so this is not
-                a trader&apos;s whole record.
+                Only this wallet&apos;s Phoenix account (cross margin and isolated subaccounts). Other wallets of the same trader are not visible from here, so
+                this is not a trader&apos;s whole record.
               </p>
               <p>Results count trading fees and funding. Data: Phoenix public API, read {fmtUtc(h.readAt)}. Not financial or trading advice.</p>
             </div>

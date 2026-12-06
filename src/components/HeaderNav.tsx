@@ -8,11 +8,11 @@ const TABS = [
   { href: "/wallet", label: "Wallet" },
 ];
 
-/** The two tools: check a card, or read a wallet's history. */
+/** The two tools in a white capsule: check a card, or read a wallet's history. */
 export function HeaderNav() {
   const path = usePathname();
   return (
-    <nav aria-label="Tools" className="flex items-center gap-0.5 rounded-full border border-line bg-card p-0.5 shadow-[0_1px_2px_rgba(15,17,16,0.03)]">
+    <nav aria-label="Tools" className="flex items-center gap-1 rounded-full bg-white p-1 shadow-[var(--shadow-glass)] sm:p-1.5">
       {TABS.map((t) => {
         const active = t.href === "/" ? path === "/" : path.startsWith(t.href);
         return (
@@ -20,7 +20,7 @@ export function HeaderNav() {
             key={t.href}
             href={t.href}
             aria-current={active ? "page" : undefined}
-            className={`rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors ${active ? "bg-ink text-white" : "text-ink-2 hover:bg-hover hover:text-ink"}`}
+            className={`rounded-full px-3.5 py-2 text-[13.5px] transition-colors sm:px-4 sm:py-2.5 sm:text-[14px] ${active ? "bg-ink/[0.075] text-ink" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink"}`}
           >
             {t.label}
           </Link>

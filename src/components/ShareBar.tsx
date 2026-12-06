@@ -141,7 +141,7 @@ export function ShareBar({ report, asked, checkedAt }: Props) {
           <img
             src={image.url}
             alt={`Share image: ${report.verdictLabel}${asked.fields.symbol ? ` for ${asked.fields.symbol}` : ""}, with the card's numbers and the limit of the check.`}
-            className="w-full rounded-[10px] border border-line"
+            className="w-full rounded-[14px] border border-line"
           />
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {canShareFiles && (

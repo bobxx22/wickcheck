@@ -9,8 +9,8 @@ import { fmtClock, fmtDay, fmtPrice, fmtUtc } from "@/lib/client/format";
 
 const MARKERS: Record<string, { color: string; dash?: string; tag: string }> = {
   Entry: { color: "#1d4ed8", dash: "5 3", tag: "IN" },
-  Current: { color: "#0f1110", tag: "NOW" },
-  Exit: { color: "#0f1110", tag: "OUT" },
+  Current: { color: "#1c1c29", tag: "NOW" },
+  Exit: { color: "#1c1c29", tag: "OUT" },
   Liquidation: { color: "#8f5100", dash: "2 3", tag: "LIQ" },
 };
 
@@ -282,8 +282,8 @@ export function PriceChart({ chart, printed, beforePost }: { chart: ChartData; p
         >
           {ticks.map((v, i) => (
             <g key={i}>
-              <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} stroke="#e1e3df" strokeWidth="1" strokeDasharray={i === ticks.length - 1 ? undefined : "2 3"} />
-              <text x={W - PAD.r + 6} y={y(v) + 3.5} fontSize="9.5" fill="#646a66" fontFamily="var(--font-mono)">
+              <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} stroke="#e3e3e9" strokeWidth="1" strokeDasharray={i === ticks.length - 1 ? undefined : "2 3"} />
+              <text x={W - PAD.r + 6} y={y(v) + 3.5} fontSize="9.5" fill="#63636f" fontFamily="var(--font-mono)">
                 {fmtPrice(v)}
               </text>
             </g>
@@ -296,10 +296,10 @@ export function PriceChart({ chart, printed, beforePost }: { chart: ChartData; p
           {candles.map((c, i) => {
             const cx = x(i);
             if (c.o == null || c.c == null) {
-              return <circle key={c.t} cx={cx} cy={y((c.h + c.l) / 2)} r="1.8" fill="#3d423f" />;
+              return <circle key={c.t} cx={cx} cy={y((c.h + c.l) / 2)} r="1.8" fill="#4a4a57" />;
             }
             const up = c.c >= c.o;
-            const color = up ? "#0e7a43" : "#b42318";
+            const color = up ? "#3b7a1e" : "#b42318";
             const top = Math.min(y(c.o), y(c.c));
             return (
               <g key={c.t} opacity={hover === i ? 1 : 0.85}>
@@ -325,7 +325,7 @@ export function PriceChart({ chart, printed, beforePost }: { chart: ChartData; p
               );
             })}
 
-          {hover != null && <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={PAD.t + PLOT_H} stroke="#646a66" strokeWidth="1" strokeDasharray="2 2" />}
+          {hover != null && <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={PAD.t + PLOT_H} stroke="#63636f" strokeWidth="1" strokeDasharray="2 2" />}
 
           {axis.map((i) => (
             <text
@@ -334,7 +334,7 @@ export function PriceChart({ chart, printed, beforePost }: { chart: ChartData; p
               y={H - 8}
               textAnchor={i === 0 ? "start" : i === candles.length - 1 ? "end" : "middle"}
               fontSize="9.5"
-              fill="#646a66"
+              fill="#63636f"
               fontFamily="var(--font-mono)"
             >
               {axisLabel(candles[i]!.t)}

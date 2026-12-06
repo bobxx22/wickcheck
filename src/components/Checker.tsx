@@ -1,6 +1,19 @@
 "use client";
 
-import { CircleExclamationPoint, ClipboardPaste, Clock, Link2, PencilLine, RefreshCw, RotateCcw, ShieldCheck, Upload } from "lucide-react";
+import {
+  Calculator,
+  CircleExclamationPoint,
+  ClipboardPaste,
+  Clock,
+  Clock3,
+  Link2,
+  PencilLine,
+  RefreshCw,
+  RotateCcw,
+  ScanText,
+  ShieldCheck,
+  Upload,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EMPTY_CARD, type CardFields } from "@/lib/check/types";
@@ -39,7 +52,13 @@ interface Asked {
   wallet: string | null;
 }
 
-const NOTHING: Asked = { fields: EMPTY_CARD, seenAt: null, seenFrom: null, coinId: null, wallet: null };
+const NOTHING: Asked = {
+  fields: EMPTY_CARD,
+  seenAt: null,
+  seenFrom: null,
+  coinId: null,
+  wallet: null,
+};
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
 /**
  * iPhone photos are HEIC. Offered only where the browser cannot open HEIC itself (Chrome, Edge,
@@ -48,9 +67,31 @@ const ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
  */
 const ACCEPT_HEIF = `${ACCEPT},image/heic,image/heif,.heic,.heif`;
 const CANNOT_OPEN = "This image could not be opened. Use a PNG, JPEG, WebP or HEIC image, or enter the numbers by hand.";
-const CANNOT_OPEN_HEIC = "This HEIC photo could not be opened. Take a screenshot of it or save it as JPEG, then try again. You can also enter the numbers by hand.";
+const CANNOT_OPEN_HEIC =
+  "This HEIC photo could not be opened. Take a screenshot of it or save it as JPEG, then try again. You can also enter the numbers by hand.";
 const NOT_A_CARD = "This picture does not look like a PnL card. Upload another screenshot, try a sample, or type the numbers in by hand.";
 const CHECK_FAILED = "The check could not be finished. Check the connection and try again.";
+
+const HOW_IT_WORKS = [
+  {
+    n: "01",
+    Icon: ScanText,
+    title: "Only what the card prints",
+    text: "A smaller copy of the screenshot goes once to a reading service, which copies the numbers into fields you can correct. Nothing is guessed, names are left out, and the image is not kept.",
+  },
+  {
+    n: "02",
+    Icon: Calculator,
+    title: "Math and the market",
+    text: "The percent against the prices and the leverage, and the prices against CoinGecko and the exchange's own candles. Every finding shows its numbers and its source.",
+  },
+  {
+    n: "03",
+    Icon: Clock3,
+    title: "When the market was last there",
+    text: "Most cards hide the date. Wickcheck finds when the market was last at the card's prices, so a win from weeks ago shown as today's stands out.",
+  },
+];
 
 /** Safari on a Mac, or any browser on an iPhone or iPad (an iPad reports itself as a Mac with a touch screen). */
 function appleWebKit(): boolean {
@@ -64,7 +105,9 @@ function appleWebKit(): boolean {
 function Preview({ url }: { url: string }) {
   const [broken, setBroken] = useState(false);
   if (broken) {
-    return <p className="rounded-[8px] border border-line bg-subtle px-3 py-6 text-center text-[12.5px] text-muted">This browser cannot show this file as it is.</p>;
+    return (
+      <p className="rounded-[8px] border border-line bg-subtle px-3 py-6 text-center text-[12.5px] text-muted">This browser cannot show this file as it is.</p>
+    );
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a local preview, never uploaded or optimized
@@ -137,7 +180,10 @@ export function Checker() {
   const [coinId, setCoinId] = useState<string | null>(null);
   const [seen, setSeen] = useState<Seen | null>(null);
   const [wallet, setWallet] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<{ data: CheckResponse; asked: Asked } | null>(null);
+  const [answer, setAnswer] = useState<{
+    data: CheckResponse;
+    asked: Asked;
+  } | null>(null);
   const [failed, setFailed] = useState(false);
   const [step, setStep] = useState<Step>(null);
   const [rechecking, setRechecking] = useState(false);
@@ -211,7 +257,13 @@ export function Checker() {
       const res = await fetch("/api/check", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fields: clean(asked.fields), postSeenAt: asked.seenAt, postSeenFrom: asked.seenFrom, coinId: asked.coinId, wallet: asked.wallet }),
+        body: JSON.stringify({
+          fields: clean(asked.fields),
+          postSeenAt: asked.seenAt,
+          postSeenFrom: asked.seenFrom,
+          coinId: asked.coinId,
+          wallet: asked.wallet,
+        }),
         signal: ctrl.signal,
       });
       const data = await jsonOf<CheckResponse & { error?: string }>(res);
@@ -310,14 +362,24 @@ export function Checker() {
       try {
         const form = new FormData();
         form.append("image", prepared.blob, "card.jpg");
-        const res = await fetch("/api/read", { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
-        read = (await jsonOf<ReadResponse>(res)) ?? { ok: false, code: "unavailable", error: "Reading screenshots is not available right now. Enter the numbers by hand." };
+        const res = await fetch("/api/read", {
+          method: "POST",
+          body: form,
+          signal: AbortSignal.timeout(20_000),
+        });
+        read = (await jsonOf<ReadResponse>(res)) ?? {
+          ok: false,
+          code: "unavailable",
+          error: "Reading screenshots is not available right now. Enter the numbers by hand.",
+        };
       } catch (err) {
         const late = err instanceof DOMException && err.name === "TimeoutError";
         read = {
           ok: false,
           code: "unavailable",
-          error: late ? "Reading the screenshot took too long. Try again, or enter the numbers by hand." : "The screenshot could not be sent. Check the connection, or enter the numbers by hand.",
+          error: late
+            ? "Reading the screenshot took too long. Try again, or enter the numbers by hand."
+            : "The screenshot could not be sent. Check the connection, or enter the numbers by hand.",
         };
       }
       if (!current()) return;
@@ -397,7 +459,11 @@ export function Checker() {
     async (example: Example) => {
       const card = begin({ kind: "example", example });
       const seenNow: Seen | null = example.seenToday ? { t: Date.now(), from: null, how: "now" } : null;
-      latest.current = { ...NOTHING, fields: example.fields, seenAt: seenNow?.t ?? null };
+      latest.current = {
+        ...NOTHING,
+        fields: example.fields,
+        seenAt: seenNow?.t ?? null,
+      };
       setFields(example.fields);
       setSeen(seenNow);
       const done = await runCheck(latest.current, false);
@@ -410,7 +476,13 @@ export function Checker() {
   const loadShared = useCallback(
     async (shared: Shared) => {
       const card = begin({ kind: "link" });
-      latest.current = { ...NOTHING, fields: shared.fields, seenAt: shared.seenAt, seenFrom: shared.seenFrom, coinId: shared.coinId };
+      latest.current = {
+        ...NOTHING,
+        fields: shared.fields,
+        seenAt: shared.seenAt,
+        seenFrom: shared.seenFrom,
+        coinId: shared.coinId,
+      };
       setFields(shared.fields);
       setCoinId(shared.coinId);
       setSeen(shared.seenAt != null ? { t: shared.seenAt, from: shared.seenFrom, how: "picked" } : null);
@@ -441,7 +513,11 @@ export function Checker() {
   /** An edited field is checked again after a short pause, without reading the image again. */
   function editField<K extends keyof CardFields>(key: K, value: CardFields[K]) {
     const next = { ...latest.current.fields, [key]: value };
-    latest.current = { ...latest.current, fields: next, coinId: key === "symbol" ? null : latest.current.coinId };
+    latest.current = {
+      ...latest.current,
+      fields: next,
+      coinId: key === "symbol" ? null : latest.current.coinId,
+    };
     setFields(next);
     if (key === "symbol") setCoinId(null);
     setTook(null);
@@ -472,7 +548,11 @@ export function Checker() {
   }
 
   function changeSeen(next: Seen | null) {
-    latest.current = { ...latest.current, seenAt: next?.t ?? null, seenFrom: next?.from ?? null };
+    latest.current = {
+      ...latest.current,
+      seenAt: next?.t ?? null,
+      seenFrom: next?.from ?? null,
+    };
     setSeen(next);
     checkNow();
   }
@@ -498,123 +578,115 @@ export function Checker() {
 
   if (!source) {
     return (
-      <section className="mx-auto max-w-[900px] px-3.5 pt-5 pb-10 sm:px-5 sm:pt-11">
+      <section className="mx-auto max-w-[1160px] px-3.5 pt-7 pb-16 sm:px-6 sm:pt-16 sm:pb-24">
         {fileInputEl}
         {liveRegion}
-        <div className="mx-auto mb-4 max-w-[660px] text-center sm:mb-7">
-          <h1 className="text-[27px] leading-[1.1] font-medium tracking-[-0.035em] text-ink sm:text-[44px]">Did the market really go there?</h1>
-          <p className="mt-2 text-[14px] leading-[1.45] text-ink-2 sm:text-[17px]">PnL screenshots lie. Drop one in and see if the market agrees.</p>
+        <div className="mx-auto mb-8 max-w-[860px] text-center sm:mb-12">
+          <h1 className="text-[38px] leading-[1.02] font-medium tracking-[-0.04em] text-ink sm:text-[60px] lg:text-[72px]">Did the market really go there?</h1>
+          <p className="mx-auto mt-4 max-w-[36ch] text-[17px] leading-[1.55] text-ink/75 sm:mt-6 sm:text-[22px]">
+            PnL screenshots lie. Drop one in and see if the market agrees.
+          </p>
         </div>
 
-        <div className="panel overflow-hidden">
-          <div className="p-3.5 sm:p-6">
-            {/* The whole zone takes a click or a dropped file; the buttons inside are the keyboard's way in. */}
-            <div
-              onClick={chooseFile}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                const f = e.dataTransfer.files?.[0];
-                if (f) void handleImage(f);
-              }}
-              className={`flex min-h-[168px] cursor-pointer flex-col items-center justify-center rounded-[12px] border-[1.5px] border-dashed px-4 py-5 text-center transition-colors sm:min-h-[236px] sm:px-5 sm:py-7 ${
-                dragging ? "border-ink bg-hover" : "border-line-strong bg-canvas hover:border-ink/60 hover:bg-subtle"
-              }`}
-            >
-              <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-[12px] border border-line bg-card text-ink shadow-[0_1px_2px_rgba(15,17,16,0.04)]">
-                <Upload className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <div className="text-[16px] font-medium tracking-[-0.015em] text-ink sm:text-[17px]">
-                Drop a PnL screenshot, press <kbd className="rounded border border-line-strong bg-card px-1.5 py-0.5 font-mono text-[12px] text-ink">Ctrl+V</kbd>, or choose an image
-              </div>
-              <p className="mt-1 text-[13px] text-muted">A share card or a positions screen from any exchange. PNG, JPEG, WebP or HEIC.</p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5" onClick={(e) => e.stopPropagation()}>
-                <button
-                  ref={chooseButton}
-                  type="button"
-                  onClick={chooseFile}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#272a28]"
+        <div className="glow mx-auto max-w-[920px]">
+          <div className="panel">
+            <div className="p-2.5 sm:p-3.5">
+              {/* The whole zone takes a click or a dropped file; the buttons inside are the keyboard's way in. */}
+              <div
+                onClick={chooseFile}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void handleImage(f);
+                }}
+                className={`flex min-h-[220px] cursor-pointer flex-col items-center justify-center rounded-[18px] border-[1.5px] border-dashed px-4 py-7 text-center transition-colors sm:min-h-[280px] sm:px-8 sm:py-9 ${
+                  dragging ? "border-ink/60 bg-white" : "border-ink/15 bg-white/55 hover:border-ink/30 hover:bg-white/80"
+                }`}
+              >
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-white text-ink shadow-[var(--shadow-panel)]">
+                  <Upload className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="text-[18px] font-medium tracking-[-0.02em] text-ink sm:text-[21px]">
+                  Drop a PnL screenshot, press <kbd className="rounded-md bg-ink/[0.07] px-1.5 py-0.5 font-mono text-[13px] text-ink">Ctrl+V</kbd>, or choose an
+                  image
+                </div>
+                <p className="mt-2 text-[14px] text-muted">A share card or a positions screen from any exchange. PNG, JPEG, WebP or HEIC.</p>
+                <div
+                  className="mt-6 flex w-full flex-col items-stretch justify-center gap-2.5 sm:w-auto sm:flex-row sm:items-center"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <Upload className="h-4 w-4" aria-hidden="true" />
-                  Choose image
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void pasteFromButton()}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line-strong bg-card px-4 text-[13.5px] font-medium text-ink transition-colors hover:bg-hover"
-                >
-                  <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
-                  Paste
-                </button>
-                <button
-                  type="button"
-                  onClick={() => begin({ kind: "manual" })}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-                >
-                  <PencilLine className="h-4 w-4" aria-hidden="true" />
-                  Enter numbers by hand
-                </button>
+                  <button ref={chooseButton} type="button" onClick={chooseFile} className="btn-primary sm:min-w-[180px]">
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    Choose image
+                  </button>
+                  <button type="button" onClick={() => void pasteFromButton()} className="btn-secondary">
+                    <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+                    Paste
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => begin({ kind: "manual" })}
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-[8px] px-4 text-[15px] text-ink-2 transition-colors hover:bg-ink/[0.05] hover:text-ink"
+                  >
+                    <PencilLine className="h-4 w-4" aria-hidden="true" />
+                    Enter numbers by hand
+                  </button>
+                </div>
               </div>
+              {error && (
+                <p role="alert" className="mt-3 flex items-start gap-2 rounded-[12px] border border-bad/25 bg-bad/6 px-3.5 py-2.5 text-[13.5px] text-bad">
+                  <CircleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  {error}
+                </p>
+              )}
             </div>
-            {error && (
-              <p role="alert" className="mt-3 flex items-start gap-2 rounded-[10px] border border-bad/25 bg-bad/6 px-3.5 py-2.5 text-[13px] text-bad">
-                <CircleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                {error}
-              </p>
-            )}
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-subtle px-4 py-3.5 sm:px-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="eyebrow mr-1">Try a sample</span>
-              {EXAMPLES.map((ex) => (
-                <button key={ex.id} type="button" className="chip" onClick={() => void loadExample(ex)}>
-                  {ex.label}
-                  <span className="font-mono text-[10px] text-muted">sample</span>
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/[0.06] px-4 py-4 sm:px-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="eyebrow mr-1">Try a sample</span>
+                {EXAMPLES.map((ex) => (
+                  <button key={ex.id} type="button" className="chip" onClick={() => void loadExample(ex)}>
+                    {ex.label}
+                    <span className="rounded-full bg-lime/40 px-1.5 py-px text-[10.5px] font-medium text-ink/70">sample</span>
+                  </button>
+                ))}
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-lime-deep" aria-hidden="true" />
+                Images are never stored; names are not copied
+              </span>
             </div>
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-good" aria-hidden="true" />
-              Images are never stored; names are not copied
-            </span>
           </div>
         </div>
 
-        <div className="mt-14 border-t border-line pt-10">
-          <div className="eyebrow mb-2">How it works</div>
-          <h2 className="mb-7 text-[24px] leading-[1.18] font-normal tracking-[-0.03em] text-ink sm:text-[32px]">The verdict comes from plain arithmetic and market candles.</h2>
-          <div className="grid grid-cols-1 gap-7 md:grid-cols-3 md:gap-9">
-            <div>
-              <div className="eyebrow mb-1.5">01 · Read</div>
-              <h3 className="mb-1.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">Only what the card prints</h3>
-              <p className="text-[14px] leading-[1.55] text-ink-2">
-                A smaller copy of the screenshot goes once to a reading service, which copies the numbers into fields you can correct. Nothing is guessed, names are
-                left out, and the image is not kept.
-              </p>
-            </div>
-            <div>
-              <div className="eyebrow mb-1.5">02 · Check</div>
-              <h3 className="mb-1.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">Math and the market</h3>
-              <p className="text-[14px] leading-[1.55] text-ink-2">
-                The percent against the prices and the leverage, and the prices against CoinGecko and the exchange&apos;s own candles. Every finding shows its numbers
-                and its source.
-              </p>
-            </div>
-            <div>
-              <div className="eyebrow mb-1.5">03 · When</div>
-              <h3 className="mb-1.5 text-[16px] font-semibold tracking-[-0.015em] text-ink">When the market was last there</h3>
-              <p className="text-[14px] leading-[1.55] text-ink-2">
-                Most cards hide the date. Wickcheck finds when the market was last at the card&apos;s prices, so a win from weeks ago shown as today&apos;s stands out.
-              </p>
-            </div>
+        <div className="mt-20 sm:mt-32">
+          <div className="mx-auto mb-9 max-w-[760px] text-center sm:mb-12">
+            <h2 className="text-[30px] leading-[1.2] font-medium tracking-[-0.03em] text-ink sm:text-[48px]">How it works</h2>
+            <p className="mt-3 text-[17px] leading-[1.55] text-ink/75 sm:text-[21px]">The verdict comes from plain arithmetic and market candles.</p>
           </div>
-          <p className="inset mt-9 px-4 py-3.5 text-[13px] text-ink-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-5">
+            {HOW_IT_WORKS.map(({ n, Icon, title, text }) => (
+              <div key={n} className="panel p-3">
+                <div className="inset inset-glow relative flex h-[148px] items-center justify-center">
+                  <span className="absolute top-3.5 left-4 font-mono text-[12px] text-muted">{n}</span>
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-ink shadow-[var(--shadow-panel)]">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                </div>
+                <div className="px-2.5 pt-5 pb-3">
+                  <h3 className="text-[20px] leading-[1.4] font-medium tracking-[-0.02em] text-ink sm:text-[21px]">{title}</h3>
+                  <p className="mt-2 text-[15px] leading-[1.7] tracking-[-0.01em] text-ink/75">{text}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="panel mx-auto mt-5 px-5 py-4 text-[14px] leading-[1.6] text-ink/75 sm:px-6">
             <strong className="font-medium text-ink">The limit:</strong> a careful fake built on real prices, or a trade on a demo account, passes these checks.
             So &ldquo;No contradictions found&rdquo; is the best a screenshot can get, and it is not proof that the trade happened.
           </p>
@@ -624,7 +696,13 @@ export function Checker() {
   }
 
   const report = answer?.data.report ?? null;
-  const asked: Asked = { fields, seenAt: seen?.t ?? null, seenFrom: seen?.from ?? null, coinId, wallet };
+  const asked: Asked = {
+    fields,
+    seenAt: seen?.t ?? null,
+    seenFrom: seen?.from ?? null,
+    coinId,
+    wallet,
+  };
   // Only a Phoenix trade can be in a Phoenix wallet; a card that names no exchange may be one.
   const maybePhoenix = !fields.platform?.trim() || /phoenix/i.test(fields.platform);
   const outOfDate = answer != null && (failed || pending || rechecking || !sameAsked(answer.asked, asked));
@@ -653,7 +731,7 @@ export function Checker() {
       </div>
 
       {error && !report && (
-        <p role="alert" className="mb-4 flex items-start gap-2.5 rounded-[12px] border border-bad/25 bg-bad/6 px-4 py-3 text-[13.5px] text-bad">
+        <p role="alert" className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-bad/25 bg-bad/6 px-4 py-3 text-[13.5px] text-bad">
           <CircleExclamationPoint className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </p>
@@ -718,15 +796,13 @@ export function Checker() {
               <h2 className="text-[20px] font-medium tracking-[-0.02em] text-ink">This picture doesn&apos;t look like a PnL card</h2>
               <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.55] text-ink-2">
                 A PnL card is the picture an exchange app makes when you share a position or a closed trade: look for a share button on the position, or on the
-                trade in the history. It shows the pair, long or short, the leverage, the entry and exit prices and the profit or loss in percent. A screenshot of
-                the open positions screen works too.
+                trade in the history. It shows the pair, long or short, the leverage, the entry and exit prices and the profit or loss in percent. A screenshot
+                of the open positions screen works too.
               </p>
-              <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.55] text-ink-2">If the card is inside a chat or a post, crop the screenshot to the card.</p>
-              <button
-                type="button"
-                onClick={chooseFile}
-                className="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#272a28]"
-              >
+              <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.55] text-ink-2">
+                If the card is inside a chat or a post, crop the screenshot to the card.
+              </p>
+              <button type="button" onClick={chooseFile} className="btn-primary mt-5">
                 <Upload className="h-4 w-4" aria-hidden="true" />
                 Upload another screenshot
               </button>
@@ -797,7 +873,9 @@ export function Checker() {
             <div className="mb-3">
               <div className="eyebrow">{source.kind === "image" ? "Read from the card" : "The card's numbers"}</div>
               <p className="mt-0.5 text-[12px] text-muted">
-                {step === "reading" || step === "opening" ? "The fields fill in when the card has been read." : "Type them exactly as printed. Every change is checked again."}
+                {step === "reading" || step === "opening"
+                  ? "The fields fill in when the card has been read."
+                  : "Type them exactly as printed. Every change is checked again."}
               </p>
             </div>
             <fieldset disabled={step === "reading" || step === "opening"} className="min-w-0 disabled:opacity-60">

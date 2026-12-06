@@ -139,16 +139,16 @@ export function wrapText(text: string, maxWidth: number, maxLines: number, measu
 }
 
 const COLOR = {
-  canvas: "#fbfbf9",
-  card: "#ffffff",
-  subtle: "#f5f6f3",
-  ink: "#0f1110",
-  ink2: "#3d423f",
-  muted: "#646a66",
-  line: "#e8e9e6",
-  mint: "#34d399",
+  canvas: "#f0f0f2",
+  card: "#fcfcfc",
+  subtle: "#ebebef",
+  ink: "#1c1c29",
+  ink2: "#4a4a57",
+  muted: "#63636f",
+  line: "#e1e1e7",
+  mint: "#a7e478",
 };
-const VERDICT_COLOR: Record<Verdict, string> = { mismatch: "#b42318", no_contradictions: "#0e7a43", not_enough_data: "#8f5100" };
+const VERDICT_COLOR: Record<Verdict, string> = { mismatch: "#b42318", no_contradictions: "#3b7a1e", not_enough_data: "#8f5100" };
 
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 675;
@@ -344,7 +344,7 @@ export function drawShareCard(ctx: CanvasRenderingContext2D, c: ShareContent, fo
 /** The card as a PNG, drawn with the page's own fonts once they are loaded. */
 export async function renderShareCard(c: ShareContent): Promise<Blob> {
   const root = getComputedStyle(document.documentElement);
-  const sansVar = root.getPropertyValue("--font-space-grotesk").trim();
+  const sansVar = root.getPropertyValue("--font-sora").trim();
   const monoVar = root.getPropertyValue("--font-jetbrains-mono").trim();
   const fonts = {
     sans: `${sansVar ? `${sansVar}, ` : ""}-apple-system, "Segoe UI", sans-serif`,

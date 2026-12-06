@@ -26,7 +26,7 @@ export function CoinPicker({ coin, selected, onPick }: { coin: CoinChoice; selec
   // Nothing is shown as picked before the user picks, when the check could not decide.
   const active = selected ?? (ambiguous ? null : coin.id);
   return (
-    <section className={`rounded-[14px] border p-3.5 ${ambiguous ? "border-warn/30 bg-warn/7" : "border-line bg-card"}`}>
+    <section className={`rounded-[20px] border p-4 ${ambiguous ? "border-warn/30 bg-warn/7" : "border-line bg-card"}`}>
       {mustPick || misfit ? (
         <>
           <h3 className="eyebrow mb-1">Pick the coin</h3>

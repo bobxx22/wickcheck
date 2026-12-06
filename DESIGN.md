@@ -1,76 +1,80 @@
 # Wickcheck design system
 
-Taken from two reference sites, inspected at desktop (1440×900) and phone (390×844) sizes:
-
-- **Look, palette, type and data density:** traderank.ai, a warm light "paper" theme.
-- **Tool-first layout:** the QuillBot detector page (quillbot.com). The tool sits above the fold, with
-  sample chips under it, a quiet inset for limits, and a split result view.
-
-Only the system and the rhythm are reused: no logos, text, images or code from either site.
+A calm, light "soft glass" look: one near-black blue ink, a light grey canvas, frosted white panels with a hairline
+white rim, very large tight headlines in Sora, and a lime accent that appears only as light (a glow behind the working
+panel and inside picture wells), never as text or status. The tool-first layout stays: the tool sits above the fold,
+sample chips under it, the limit next to every verdict, a split result view.
 
 ## 1. Colors
 
-Defined once in `src/app/globals.css` (`@theme`), used as Tailwind colors (`bg-canvas`, `text-ink`).
+Defined once in `src/app/globals.css` (`@theme`), used as Tailwind colors (`bg-canvas`, `text-ink`). Every text color
+was checked for at least 4.5:1 on the canvas, on a panel and in a well.
 
 | Role | Token | Value | Used for |
 |---|---|---|---|
-| Page | `canvas` | `#FBFBF9` | Page background |
-| Inset | `subtle` | `#F5F6F3` | Formula boxes, disclaimers, sample strip |
-| Card | `card` | `#FFFFFF` | Panels, inputs |
-| Hover | `hover` | `#F1F2EF` | Hover fill of chips and secondary buttons |
-| Ink | `ink` | `#0F1110` | Headings, primary buttons, key numbers |
-| Ink, body | `ink-2` | `#3D423F` | Body text |
-| Muted | `muted` | `#646A66` | Labels, eyebrows, timestamps, attribution |
-| Line | `line` | `#E8E9E6` | 1 px borders and dividers |
-| Line, strong | `line-strong` | `#CFD2CD` | Hover borders, the dashed drop zone |
-| Chart grid | `grid` | `#E1E3DF` | Chart grid lines |
-| Consistent | `good` | `#0E7A43` | "No contradictions found", passing checks, rising candles |
+| Page | `canvas` | `#F0F0F2` | Page background |
+| Well | `subtle` | `#E9E9ED` | Flat fills such as the stale bar |
+| Card | `card` | `#FFFFFF` | Inputs, secondary buttons, the nav capsule |
+| Hover | `hover` | `#E6E6EB` | Hover fill of small controls |
+| Ink | `ink` | `#1C1C29` | Headings, primary buttons, key numbers |
+| Ink, body | `ink-2` | `#4A4A57` | Body text (also `text-ink/75` for long copy) |
+| Muted | `muted` | `#63636F` | Labels, eyebrows, timestamps, attribution |
+| Line | `line` | `#E1E1E7` | Dividers inside panels |
+| Line, strong | `line-strong` | `#C9C9D2` | Stronger borders |
+| Chart grid | `grid` | `#E3E3E9` | Chart grid lines |
+| Consistent | `good` | `#3B7A1E` | "No contradictions found", passing checks, rising candles |
 | Contradiction | `bad` | `#B42318` | "Doesn't match the market", failing checks, falling candles |
 | Not enough data | `warn` | `#8F5100` | "Not enough data", checks that cannot tell, notes, liquidation line |
 | Reference | `info` | `#1D4ED8` | Entry line on the chart, matched time zone |
+| Accent | `lime` | `#A7E478` | Glows, the "sample" tag, the logo tick. Never text. |
+| Accent, deep | `lime-deep` | `#5FA830` | Small marks and icons on light backgrounds |
 
-Tints are the same colors at 6–9% opacity (`bg-good/8`), borders at 22–26% (`border-good/25`).
+Status tints are the same colors at 6–9% opacity (`bg-good/8`), borders at 22–26% (`border-good/25`).
 
 ## 2. Type
 
 Loaded with `next/font/google`:
 
-- **Sans (`font-sans`):** Space Grotesk 400, 500, 600, 700, for all text.
-- **Mono (`font-mono`):** JetBrains Mono 400, 500, 600, for numbers, formulas, eyebrows.
+- **Sans (`font-sans`):** Sora 300–600, for all text. 400 and 500 carry the page.
+- **Mono (`font-mono`):** JetBrains Mono 400–600, only for numbers, formulas and code.
 
 Prices, percents, times and formulas always use `tabular-nums`.
 
 | Element | Desktop | Phone (≤ 640 px) | Weight |
 |---|---|---|---|
-| Hero title | 44 px, line 1.1, tracking −0.035em | 27 px | 500 |
-| Verdict | 32 px, line 1.12, tracking −0.03em | 24 px | 600 |
-| Section title | 32 px | 24 px | 400 |
-| Panel title | 16 px | 15 px | 600 |
-| Eyebrow (`01 · MATH`) | 11 px mono caps, tracking 0.06em | 10.5 px | 600 |
-| Body | 15 px, line 1.55 | 14 px | 400 |
+| Hero title | 72 px from 1024 px, 60 px from 640 px; line 1.02, tracking −0.04em | 38 px | 500 |
+| Hero sub-line | 22 px, `ink` at 75% | 17 px | 400 |
+| Section title | 48 px, centered | 30 px | 500 |
+| Verdict | 38 px, line 1.1, tracking −0.035em | 28 px | 500 |
+| Card title | 21 px | 20 px | 500 |
+| Body | 15–16 px, line 1.6–1.7 | 15 px | 400 |
+| Eyebrow | 11.5 px caps, tracking 0.08em | 11.5 px | 500 |
 | Formula | 12–13 px mono | 12 px | 500 |
-| Badge | 10.5–12 px | 11 px | 500–600 |
 
-## 3. Shapes
+## 3. Shapes and depth
 
-- Panel: white, 1 px `line` border, radius 16 px, shadow `0 1px 2px rgba(15,17,16,.04), 0 8px 24px rgba(15,17,16,.045)`.
-- Inset: `subtle` fill, 1 px `line` border, radius 10–12 px.
-- Primary button: `ink` fill, white text, weight 600, fully rounded; secondary: white with a `line-strong` border.
-- Sample chips: 32 px high, fully rounded, white, 1 px `line` border.
-- Status badges: radius 6 px, 10.5 px mono caps, tinted fill and border in the status color.
-- Inputs: 36 px high, radius 8 px, `line` border, `ink` border and a soft ring on focus.
+- Panel (`.panel`): white at 62% with a 14 px backdrop blur, 1 px white rim, radius 24 px, shadow
+  `0 0 1px rgba(0,0,0,.1), inset 0 2px 0 rgba(255,255,255,.3)` plus a soft long one under it.
+- Well (`.inset`): ink at 4.5%, 1 px white rim, radius 16 px; `.inset-glow` adds the lime light in its middle.
+- Glow (`.glow`): a lime radial light behind the main working panel on the card and wallet pages.
+- Buttons: `.btn-primary` ink fill, white 16 px, 48 px high, radius 8 px; `.btn-secondary` white with the glass shadow.
+- Navigation: a white capsule with pill links; the active one is ink at 7.5%, never solid black.
+- Chips: 34 px high, fully round, white with a white rim; pressed chips are ink.
+- Inputs: 40 px high, radius 10 px, 1 px ink-at-12% border, ink border and a 3 px ring on focus.
+- Status badges: fully round, 11.5 px caps, tinted fill in the status color.
 
 ## 4. Layout
 
-- **Header:** sticky, 60 px, translucent `canvas` with blur, bottom hairline. Left: the Wickcheck mark
-  and wordmark. Right: "No login" note. (The wallet tab arrives with the wallet step.)
-- **Width:** content up to 1160 px, 20 px side padding (14 px on phones).
+- **Header:** sticky, 68–76 px, translucent `canvas` with blur, no border. Left: the Wickcheck mark and
+  wordmark. Middle: the Card / Wallet capsule. Right: the "No login" note in a white pill (from 768 px).
+- **Width:** content up to 1160 px, 24 px side padding (14 px on phones).
 - **Home: one action.**
-  - Short hero: "Did the market really go there?" and one sentence under it.
+  - Hero: "Did the market really go there?" very large, and one sentence under it.
   - The workspace panel: a large dashed drop zone (drag and drop, Ctrl+V anywhere on the page,
     "Choose image", "Paste", "Enter numbers by hand"), then a strip of three sample chips, each
     marked as a sample.
-  - Below the fold: "How it works" in three flat columns, then the honest limit in an inset.
+  - Below the fold: "How it works" as a centered title and three glass cards, each with a glowing picture
+    well and a number, then the honest limit in a panel.
 - **Result: one big verdict, the evidence under it.**
   - Two columns from 1024 px (`360px | 1fr`), one column on phones with the verdict first.
   - Left: the image preview (a smaller copy goes once to the reading service and is not kept) or

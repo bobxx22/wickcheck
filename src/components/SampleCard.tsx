@@ -6,7 +6,7 @@ export function SampleCard({ example }: { example: Example }) {
   const long = f.side === "long";
   const loss = f.pnlPercent?.trim().startsWith("-");
   return (
-    <div className="relative overflow-hidden rounded-[12px] border border-[#272a28] bg-[#111312] p-4 text-white">
+    <div className="relative overflow-hidden rounded-[20px] border border-[#272a28] bg-[#111312] p-4 text-white">
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-[#a1a7a3]">Perpetual</span>
         <span className="rounded border border-[#d97706]/30 bg-[#8f5100]/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] text-[#d97706]">
