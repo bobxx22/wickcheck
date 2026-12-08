@@ -140,6 +140,16 @@ tag `quality-plan-1`). Results are in [docs/quality.md](docs/quality.md).
 - **All 17 test images were read correctly**: nine key fields (pair, side, leverage, entry, exit,
   PnL percent and amount, liquidation price, printed time) matched a hand transcription, numbers
   compared by value, and the picture that is not a card was read as not a card.
+- **164 public screenshots** (8 December 2026, outside the plan): posts from open Telegram signal
+  channels, Binance Square and Gate Square, run through the same reading and checks. None got
+  "Doesn't match the market". 65 were not cards and were read as not cards. 97 were cards or position
+  screens from 8 exchanges: 92 got "No contradictions found" and 5 "Not enough data". Two more, a
+  chart and a summary table, were taken for cards and got "Not enough data". A field-by-field manual
+  check found every read field correct on 95 of the 97 cards; the other 2 had one or two wrong digits
+  in text 5–6 px high, and neither verdict changed. As a second source, on 56 of 58 dated cards the
+  exit price was inside Bybit's or Binance's hourly candles near the printed time; the other 2 are a
+  trade closed hours before it was shared and a screen that prints two times on one line. The images
+  are others' posts, so they are not in the repository.
 - **Speed and cost:** the median is 2.0 s from image to verdict and the slowest is 2.9 s, not
   counting the upload. Reading one image costs about $0.0003.
 - **Code reviews:** four rounds, each looking for ways the checks could accuse an unedited card.
